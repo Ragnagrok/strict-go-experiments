@@ -1,0 +1,84 @@
+-- What the shop writes of its products, orders and customers.
+module Report (stockLines, orderLines, orderList, parcelLine, customerLines, balanceLine) where
+
+import Amounts
+import Billing
+import qualified Data.Map as Map
+import qualified Data.String as S
+import Names
+import Order
+import Shop
+import Stock
+
+stockLines :: Shop -> [String]
+stockLines shop = concatMap (uncurry productLines) (Map.toList shop.products)
+  where
+    productLines sku p = count p sku.text (held p.shelves) (reserved p.shelves) : if several then shelfLines p else []
+    shelfLines p =
+      [ count p ("  " ++ w.text) shelf.held shelf.reserved
+      | w <- shop.warehouses
+      , let shelf = shelfOf w p.shelves
+      , shelf.held > 0
+      ]
+    several = length shop.warehouses > 1
+    count p label there kept =
+      label ++ " " ++ writeQuantity p.measure there
+        ++ if kept > 0 then " (" ++ writeQuantity p.measure kept ++ " reserved)" else ""
+
+orderLines :: Shop -> OrderId -> Order -> [String]
+orderLines shop n order =
+  ["order " ++ show n ++ " " ++ order.customer ++ ": " ++ stageName (stage order)]
+    ++ map itemLine bill.lines
+    ++ billLines bill
+    ++ case order.phase of
+      Active _ dispatch -> zipWith parcelLine [1 ..] dispatch.parcels ++ returnLines bill dispatch
+      _ -> []
+  where
+    bill = billOf shop order
+
+itemLine :: Line -> String
+itemLine l =
+  "  " ++ writeQuantity item.measure item.quantity ++ " x " ++ item.sku.text ++ " " ++ item.name ++ " "
+    ++ writeMoney item.price ++ " = " ++ writeMoney l.cost
+  where
+    item = l.item
+
+-- What is between the lines and the parcels.
+billLines :: Bill -> [String]
+billLines bill = codeLines ++ netLines ++ taxLines ++ ["total " ++ writeMoney (total bill)]
+  where
+    codeLines = ["code " ++ code.name.text ++ " -" ++ writeMoney (taken bill) | Just code <- [bill.code]]
+    netLines = ["net " ++ writeMoney (net bill) | not (null codeLines && null taxLines)]
+    taxLines = ["tax " ++ writePercent rate ++ " " ++ writeMoney tax | (rate, tax) <- taxes bill]
+
+parcelLine :: Int -> Parcel -> String
+parcelLine n parcel =
+  "parcel " ++ show n ++ " from " ++ parcel.warehouse.text ++ ": " ++ S.intercalate ", " (map load parcel.loads)
+  where
+    load l = writeQuantity l.measure l.quantity ++ " " ++ l.sku.text
+
+returnLines :: Bill -> Dispatch -> [String]
+returnLines bill dispatch =
+  [ "returned " ++ writeQuantity l.item.measure back.quantity ++ " " ++ l.item.sku.text ++ " " ++ writeMoney back.refunded
+  | l <- bill.lines
+  , Just back <- [Map.lookup l.item.sku dispatch.returns]
+  ]
+
+-- A line for each order, or for each one in this state.
+orderList :: Shop -> Maybe Stage -> [String]
+orderList shop only =
+  [ unwords [show n, order.customer, stageName (stage order), writeMoney (total (billOf shop order))]
+  | (n, order) <- Map.toList shop.orders
+  , maybe True (== stage order) only
+  ]
+
+customerLines :: Shop -> [String]
+customerLines shop = [balanceLine shop customer account | (customer, account) <- Map.toList shop.accounts]
+
+balanceLine :: Shop -> Customer -> Account -> String
+balanceLine shop customer account = case compare debt 0 of
+  GT -> customer ++ " owes " ++ writeMoney debt
+  EQ -> customer ++ " owes nothing"
+  LT -> customer ++ " is owed " ++ writeMoney (negate debt)
+  where
+    debt = owes shop account

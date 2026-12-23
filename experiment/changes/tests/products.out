@@ -1,0 +1,26 @@
+error: PEN is sold by the unit
+error: bad command
+order 1
+order 1 Ana Paz: draft
+  1.25 kg x APPLE Red apple 1.50 = 1.88
+  2 x PEN Blue pen 1.90 = 3.80
+code SPRING -0.19
+net 5.49
+tax 10% 0.17
+tax 21% 0.80
+total 6.46
+order 1 Ana Paz: draft
+  1.25 kg x APPLE Red apple 1.50 = 1.88
+  10 x PEN Blue pen 1.80 = 18.00
+code FIVE -5.00
+net 14.88
+tax 10% 0.00
+tax 21% 3.12
+total 18.00
+order 1 Ana Paz: draft
+  1.25 kg x APPLE Red apple 1.50 = 1.88
+  10 x PEN Blue pen 1.80 = 18.00
+net 19.88
+tax 10% 0.19
+tax 21% 3.78
+total 23.85

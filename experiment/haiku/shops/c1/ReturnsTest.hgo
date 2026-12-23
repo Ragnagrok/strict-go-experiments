@@ -1,0 +1,191 @@
+-- Returns, and the tax of each line: what comes back of a sent order is given back to the cent, and goes into stock.
+module ReturnsTest (refundsByLine, refundsRoundCumulatively, returnsGoToAWarehouse, returnErrorsInOrder, cancelRefusesReturns, taxRoundsEachLine, allBackGivesAllBack) where
+
+import Money (showAmount)
+import Shop
+import Test.QuickCheck
+
+-- Three units at 4.50, with a tax of 10%: one unit is 4.95 * 1 / 3, rounded.
+refundsByLine :: Property
+refundsByLine =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50 10%"
+    , "receive APPLE 4"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 3"
+    , "place 1"
+    , "ship 1"
+    , "return 1 APPLE 1"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 3 APPLE"
+    , "refund 1.65"
+    , "order 1 Ana Paz: shipped"
+    , "  3 x APPLE Red apple 1.50 = 4.50"
+    , "net 4.50"
+    , "tax 10% 0.45"
+    , "total 4.95"
+    , "parcel 1 from MAIN: 3 APPLE"
+    , "returned 1 APPLE 1.65"
+    ]
+
+-- Each return gives back what all that came back so far costs, less what was given before: the line costs 0.17
+-- with its tax, and a unit of 3 is 0.17 * 1 / 3, then 0.17 * 2 / 3, rounded to the cent each time.
+refundsRoundCumulatively :: Property
+refundsRoundCumulatively =
+  run (unlines
+    [ "product A \"Ay\" 0.05 10%"
+    , "receive A 3"
+    , "order Bo"
+    , "add 1 A 3"
+    , "place 1"
+    , "ship 1"
+    , "return 1 A 1"
+    , "return 1 A 1"
+    , "return 1 A 1"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 3 A"
+    , "refund 0.06"
+    , "refund 0.05"
+    , "refund 0.06"
+    , "order 1 Bo: shipped"
+    , "  3 x A Ay 0.05 = 0.15"
+    , "net 0.15"
+    , "tax 10% 0.02"
+    , "total 0.17"
+    , "parcel 1 from MAIN: 3 A"
+    , "returned 3 A 0.17"
+    ]
+
+-- What comes back goes to the warehouse it names, or to MAIN; a warehouse that is not there is an error.
+returnsGoToAWarehouse :: Property
+returnsGoToAWarehouse =
+  run (unlines
+    [ "product A \"Ay\" 1.00"
+    , "receive A 2"
+    , "order Bo"
+    , "add 1 A 2"
+    , "place 1"
+    , "ship 1"
+    , "stock"
+    , "return 1 A 2 SOUTH"
+    , "warehouse SOUTH"
+    , "return 1 A 2 SOUTH"
+    , "stock"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 2 A"
+    , "A 0"
+    , "error: no warehouse SOUTH"
+    , "refund 2.00"
+    , "A 2"
+    , "  SOUTH 2"
+    ]
+
+-- Each return checks its errors in the order the spec gives: no order, no warehouse, the state, no line, not enough sent.
+returnErrorsInOrder :: Property
+returnErrorsInOrder =
+  run (unlines
+    [ "product A \"Ay\" 1.00"
+    , "receive A 2"
+    , "order Bo"
+    , "return 1 A 1"
+    , "add 1 A 2"
+    , "place 1"
+    , "return 1 A 1"
+    , "ship 1"
+    , "return 1 B 1"
+    , "return 9 A 1"
+    , "return 1 A 1 SOUTH"
+    , "return 1 A 3"
+    , "return 1 A 2"
+    , "return 1 A 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "error: order 1 is draft"
+    , "error: order 1 is placed"
+    , "parcel 1 from MAIN: 2 A"
+    , "error: order 1 has no B"
+    , "error: no order 9"
+    , "error: no warehouse SOUTH"
+    , "error: not enough A was sent"
+    , "refund 2.00"
+    , "error: not enough A was sent"
+    ]
+
+-- A sending order that has had returns cannot be cancelled; what it has sent stays.
+cancelRefusesReturns :: Property
+cancelRefusesReturns =
+  run (unlines
+    [ "product A \"Ay\" 1.00"
+    , "product B \"Bee\" 1.00"
+    , "receive A 2"
+    , "receive B 1"
+    , "warehouse SOUTH"
+    , "receive A 1 SOUTH"
+    , "order Cy"
+    , "add 1 A 3"
+    , "add 1 B 1"
+    , "place 1"
+    , "ship 1 MAIN"
+    , "return 1 A 1"
+    , "cancel 1"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 2 A, 1 B"
+    , "refund 1.00"
+    , "error: order 1 has returns"
+    , "order 1 Cy: sending"
+    , "  3 x A Ay 1.00 = 3.00"
+    , "  1 x B Bee 1.00 = 1.00"
+    , "total 4.00"
+    , "parcel 1 from MAIN: 2 A, 1 B"
+    , "returned 1 A 1.00"
+    ]
+
+-- The tax of each line is rounded on its own: two lines of 0.05 at 10% are 0.01 each.
+taxRoundsEachLine :: Property
+taxRoundsEachLine =
+  run (unlines
+    [ "product A \"Ay\" 0.05 10%"
+    , "product B \"Bee\" 0.05 10%"
+    , "order Ed"
+    , "add 1 A 1"
+    , "add 1 B 1"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Ed: draft"
+    , "  1 x A Ay 0.05 = 0.05"
+    , "  1 x B Bee 0.05 = 0.05"
+    , "net 0.10"
+    , "tax 10% 0.02"
+    , "total 0.12"
+    ]
+
+-- Returning every unit at once gives back what they all cost, whatever the price and the number of units.
+allBackGivesAllBack :: Positive Int -> Positive Int -> Property
+allBackGivesAllBack (Positive p) (Positive k) =
+  run (unlines
+    [ "product A \"Ay\" " ++ showAmount cents
+    , "receive A " ++ show n
+    , "order Di"
+    , "add 1 A " ++ show n
+    , "place 1"
+    , "ship 1"
+    , "return 1 A " ++ show n
+    ])
+  === unlines ["order 1", "parcel 1 from MAIN: " ++ show n ++ " A", "refund " ++ showAmount (cents * n)]
+  where
+    cents = p `mod` 100000 + 1
+    n = k `mod` 999 + 1

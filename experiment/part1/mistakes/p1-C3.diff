@@ -1,0 +1,27 @@
+diff -ru right/p1/Perform.hgo p1-C3/Perform.hgo
+--- right/p1/Perform.hgo	2026-12-22 13:50:57.371265806 -0300
++++ p1-C3/Perform.hgo	2026-12-22 14:05:19.581290225 -0300
+@@ -206,19 +206,15 @@
+       Nothing -> Left item.sku
+       Just found -> Right [(w, Load {sku = item.sku, measure = item.measure, quantity}) | (w, quantity) <- found]
+ 
+--- Places those that wait and for which there is now enough, from the first, and says which.
++-- Places those that wait, from the first, and says which.
+ placeQueued :: Shop -> (Shop, [String])
+ placeQueued shop = procedure
+   var after = shop {queue = []}
+-  var waiting = []
+   var said = []
+   for n in shop.queue do
+-    case placeIfEnough n after of
+-      Nothing -> waiting := n : waiting
+-      Just placed -> do
+-        after := placed
+-        said := ("order " ++ show n ++ " placed") : said
+-  (after {queue = reverse waiting}, reverse said)
++    after := placeIfEnough n after
++    said := ("order " ++ show n ++ " placed") : said
++  (after, reverse said)
+ 
+ placeIfEnough :: OrderId -> Shop -> Maybe Shop
+ placeIfEnough n shop = do

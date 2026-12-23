@@ -1,0 +1,270 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/accounts.go new/internal/script/accounts.go
+--- base/a/internal/script/accounts.go	2026-12-22 17:32:17.851273735 -0300
++++ new/internal/script/accounts.go	2026-12-22 17:49:49.601694456 -0300
+@@ -11,6 +11,11 @@
+ 	return silent(func(s *shop.Shop) error { return s.Pay(customer, amount) })
+ }
+ 
++func readMerge(a *args) action {
++	name, other := a.name(), a.name()
++	return silent(func(s *shop.Shop) error { return s.Merge(name, other) })
++}
++
+ func readLimit(a *args) action {
+ 	customer := a.name()
+ 	var limit *shop.Money
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/command.go new/internal/script/command.go
+--- base/a/internal/script/command.go	2026-12-22 17:33:02.051395293 -0300
++++ new/internal/script/command.go	2026-12-22 17:49:50.052695947 -0300
+@@ -72,6 +72,7 @@
+ 
+ 	"pay":   readPay,
+ 	"limit": readLimit,
++	"merge": readMerge,
+ 
+ 	"supplier": readSupplier,
+ 	"buy":      readBuy,
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/merge_test.go new/internal/script/merge_test.go
+--- base/a/internal/script/merge_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/merge_test.go	2026-12-22 17:50:15.706216543 -0300
+@@ -0,0 +1,113 @@
++package script
++
++import (
++	"strings"
++	"testing"
++)
++
++// merge makes two customers one: their orders, what they paid, and the price
++// list and limit of the second are what they are after.
++func TestMerge(t *testing.T) {
++	for _, c := range []struct{ name, input, want string }{
++		{"orders and payments move", `product PEN "Blue pen" 2.00
++receive PEN 20
++order "Ana P"
++add 1 PEN 1
++place 1
++order "Ana Paz"
++add 2 PEN 2
++place 2
++pay "Ana P" 1.00
++merge "Ana P" "Ana Paz"
++balance "Ana P"
++balance "Ana Paz"
++show 1
++customers
++`, `order 1
++order 2
++error: no customer Ana P
++Ana Paz owes 5.00
++order 1 Ana Paz: placed
++  1 x PEN Blue pen 2.00 = 2.00
++total 2.00
++Ana Paz owes 5.00
++`},
++		{"what is wrong", `order Ana
++order Bo
++merge Nobody Bo
++merge Ana Nobody
++merge Ana Ana
++merge Nobody Nobody
++merge "Ana"
++merge Ana Bo extra
++merge Ana Bo
++merge Ana Bo
++`, `order 1
++order 2
++error: no customer Nobody
++error: no customer Nobody
++error: same customer
++error: no customer Nobody
++error: bad command
++error: bad command
++error: no customer Ana
++`},
++		{"the second keeps its list and its limit", `product PEN "Blue pen" 2.00
++list TRADE PEN 1.00
++order A
++order B
++assign A TRADE
++limit B 1.00
++merge A B
++add 1 PEN 1
++show 1
++place 1
++`, `order 1
++order 2
++order 1 B: draft
++  1 x PEN Blue pen 2.00 = 2.00
++total 2.00
++error: B would owe 2.00, over 1.00
++`},
++		{"the second keeps its list, though the first had none", `product PEN "Blue pen" 2.00
++list TRADE PEN 1.00
++order A
++order B
++assign A TRADE
++merge B A
++add 1 PEN 1
++show 1
++`, `order 1
++order 2
++order 1 A: draft
++  1 x PEN Blue pen 1.00 = 1.00
++total 1.00
++`},
++		{"a waiting order moves and is placed when there is enough", `product PEN "Blue pen" 2.00
++order A
++add 1 PEN 3
++place 1
++order B
++merge A B
++receive PEN 3
++show 1
++`, `order 1
++order 1 waits for PEN
++order 2
++order 1 placed
++order 1 B: placed
++  3 x PEN Blue pen 2.00 = 6.00
++total 6.00
++`},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			var got strings.Builder
++			if err := Print(strings.NewReader(c.input), &got); err != nil {
++				t.Fatal(err)
++			}
++			if got.String() != c.want {
++				t.Errorf("got:\n%s\nwant:\n%s", got.String(), c.want)
++			}
++		})
++	}
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/customer.go new/internal/shop/customer.go
+--- base/a/internal/shop/customer.go	2026-12-22 17:30:24.350910940 -0300
++++ new/internal/shop/customer.go	2026-12-22 17:49:48.946692290 -0300
+@@ -1,6 +1,7 @@
+ package shop
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"maps"
+ 	"slices"
+@@ -66,6 +67,30 @@
+ 	return nil
+ }
+ 
++// Merge makes two names one customer, other. All the orders of name, whatever
++// their state, and all that name paid, are then of other, and name is no more.
++// other keeps its own price list and limit. Nothing changes if it is an error.
++func (s *Shop) Merge(name, other string) error {
++	from, err := s.customer(name)
++	if err != nil {
++		return err
++	}
++	to, err := s.customer(other)
++	if err != nil {
++		return err
++	}
++	if from == to {
++		return errors.New("same customer")
++	}
++	for _, o := range from.orders {
++		o.customer = to
++	}
++	to.orders = append(to.orders, from.orders...)
++	to.paid += from.paid
++	delete(s.customers, name)
++	return nil
++}
++
+ // Account is how it stands with a customer.
+ type Account struct {
+ 	Customer string
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/merge_test.go new/internal/shop/merge_test.go
+--- base/a/internal/shop/merge_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/shop/merge_test.go	2026-12-22 17:50:08.972758499 -0300
+@@ -0,0 +1,81 @@
++package shop
++
++import (
++	"fmt"
++	"math/rand"
++	"testing"
++)
++
++// With random orders and payments, merging two customers gives the second all
++// that the two owed, and the first is no more.
++func TestMergeAddsUpWhatIsOwed(t *testing.T) {
++	for range 200 {
++		s := New()
++		if err := s.SetProduct("PEN", "Pen", 150, 10, Piece); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := s.Receive("PEN", 1000*One, Main); err != nil {
++			t.Fatal(err)
++		}
++		names := []string{"Ana P", "Ana Paz"}
++		for _, name := range names {
++			s.NewOrder(name)
++		}
++		for range rand.Intn(12) {
++			name := names[rand.Intn(2)]
++			switch rand.Intn(3) {
++			case 0:
++				n := s.NewOrder(name)
++				if err := s.Add(n, "PEN", Qty(rand.Intn(5)+1)*One); err != nil {
++					t.Fatal(err)
++				}
++				_, _ = s.Place(n)
++			case 1:
++				if err := s.Pay(name, Money(rand.Intn(20000))); err != nil {
++					t.Fatal(err)
++				}
++			case 2:
++				_, _ = s.Cancel(OrderNumber(rand.Intn(len(s.orders)) + 1))
++			}
++		}
++
++		first, _ := s.Account(names[0])
++		second, _ := s.Account(names[1])
++		if err := s.Merge(names[0], names[1]); err != nil {
++			t.Fatal(err)
++		}
++		all, err := s.Account(names[1])
++		if err != nil {
++			t.Fatal(err)
++		}
++		if all.Owes != first.Owes+second.Owes || all.Orders != first.Orders+second.Orders ||
++			all.Open != first.Open+second.Open {
++			t.Fatalf("merged %+v and %+v into %+v", first, second, all)
++		}
++		if _, err := s.Account(names[0]); err == nil {
++			t.Fatalf("%s is still a customer", names[0])
++		}
++		if got := len(s.Accounts()); got != 1 {
++			t.Fatalf("%d customers after the merge, want 1", got)
++		}
++	}
++}
++
++func TestMergeErrorsChangeNothing(t *testing.T) {
++	s := New()
++	s.NewOrder("Ana")
++	for _, c := range []struct{ name, other, want string }{
++		{"Nobody", "Ana", "no customer Nobody"},
++		{"Ana", "Nobody", "no customer Nobody"},
++		{"Nobody", "Nobody", "no customer Nobody"},
++		{"Ana", "Ana", "same customer"},
++	} {
++		err := s.Merge(c.name, c.other)
++		if got := fmt.Sprint(err); got != c.want {
++			t.Errorf("Merge(%q, %q) = %q, want %q", c.name, c.other, got, c.want)
++		}
++	}
++	if got := len(s.Accounts()); got != 1 {
++		t.Errorf("%d customers, want 1", got)
++	}
++}

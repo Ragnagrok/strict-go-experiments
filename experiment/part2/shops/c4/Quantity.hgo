@@ -1,0 +1,53 @@
+-- How much there is of something, by the unit or by the kilo, to the thousandth. Its names are those of Money: import it qualified.
+module Quantity (Quantity, Unit (..), zero, whole, isWhole, thousandths, plus, minus, total, readQuantity, showQuantity) where
+
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Text.Read (readMaybe)
+
+-- In thousandths.
+newtype Quantity = Quantity Int
+  deriving (Eq, Ord, Show)
+
+-- What a product is sold by. Of what is sold by the piece, quantities are whole.
+data Unit = Piece | Kilo
+  deriving (Eq, Show)
+
+zero :: Quantity
+zero = Quantity 0
+
+whole :: Int -> Quantity
+whole n = Quantity (1000 * n)
+
+isWhole :: Quantity -> Bool
+isWhole (Quantity n) = n `mod` 1000 == 0
+
+thousandths :: Quantity -> Int
+thousandths (Quantity n) = n
+
+plus, minus :: Quantity -> Quantity -> Quantity
+plus (Quantity a) (Quantity b) = Quantity (a + b)
+minus (Quantity a) (Quantity b) = Quantity (a - b)
+
+total :: [Quantity] -> Quantity
+total quantities = Quantity (sum [n | Quantity n <- quantities])
+
+-- Above 0: one to six digits, with no 0 at the start unless it is the only one and, if it has them, a point and one to three digits.
+readQuantity :: String -> Maybe Quantity
+readQuantity s = do
+  (units, decimals) <- case S.splitOn "." s of
+     [units] -> Just (units, "")
+     [units, decimals] | S.length decimals >= 1, S.length decimals <= 3 -> Just (units, decimals)
+     _ -> Nothing
+  let isForm = S.all isDigit units && S.all isDigit decimals && S.length units >= 1 && S.length units <= 6
+  n <- if isForm && (units == "0" || not (S.isPrefixOf "0" units)) then readMaybe (units ++ S.justifyLeft 3 '0' decimals) else Nothing
+  if n > 0 then Just (Quantity n) else Nothing
+
+-- With no zeros at the end of its decimals.
+showQuantity :: Unit -> Quantity -> String
+showQuantity unit (Quantity n) = show (n `div` 1000) ++ (if S.null decimals then "" else "." ++ decimals) ++ suffix
+  where
+    decimals = S.dropWhileEnd (== '0') (S.justifyRight 3 '0' (show (n `mod` 1000)))
+    suffix = case unit of
+      Piece -> ""
+      Kilo -> " kg"

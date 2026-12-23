@@ -1,0 +1,162 @@
+-- A line of the input, read into a command: whether it is nothing, a bad command, or one of the commands.
+module Command (Command (..), Input (..), readInput) where
+
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Model
+import Money
+import Pricing
+
+-- What a line asks for. Names are as written, without quotes.
+data Command
+  = DefineProduct Sku Name Cents Percent Sale
+  | DefineBulk Sku Qty Cents
+  | DefineCode Code Discount (Maybe [Sku])
+  | UseCode OrderNo (Maybe Code)
+  | NewWarehouse Warehouse
+  | Receive Sku Qty (Maybe Warehouse)
+  | Move Sku Qty Warehouse Warehouse
+  | ShowStock
+  | NewOrder Name
+  | AddLine OrderNo Sku Qty
+  | RemoveLine OrderNo Sku
+  | PlaceOrder OrderNo
+  | ShipOrder OrderNo (Maybe Warehouse)
+  | CancelOrder OrderNo
+  | ShowOrder OrderNo
+  | ListOrders (Maybe OrderState)
+  | ReturnLine OrderNo Sku Qty (Maybe Warehouse)
+  | Pay Name Cents
+  | Balance Name
+  | Customers
+  | SetLimit Name (Maybe Cents)
+  deriving (Eq, Show)
+
+-- A blank line or a comment is Silent; a line of no command form is Malformed.
+data Input = Silent | Malformed | Given Command
+  deriving (Eq, Show)
+
+-- A word, or a text between quotes, which may have spaces in it.
+data Token = Word String | Quoted String
+  deriving (Eq, Show)
+
+readInput :: String -> Input
+readInput line
+  | S.all (== ' ') line = Silent
+  | S.take 1 (S.dropWhile (== ' ') line) == "#" = Silent
+  | otherwise = maybe Malformed Given (tokenize line >>= command)
+
+-- The tokens of a line, separated by spaces. Nothing where a quote is not around a whole NAME.
+tokenize :: String -> Maybe [Token]
+tokenize input = go (S.dropWhile (== ' ') input)
+  where
+    go rest
+      | S.null rest = Just []
+      | S.take 1 rest == "\"" =
+          let (inside, after) = S.break (== '"') (S.drop 1 rest)
+          in if S.null after then Nothing else closed inside (S.drop 1 after)
+      | otherwise =
+          let (w, more) = S.break (== ' ') rest
+          in if S.any (== '"') w then Nothing else (Word w :) <$> go (S.dropWhile (== ' ') more)
+    closed inside more
+      | S.null more || S.take 1 more == " " = (Quoted inside :) <$> go (S.dropWhile (== ' ') more)
+      | otherwise = Nothing
+
+-- The command of the tokens of a line, when they have the form of one.
+command :: [Token] -> Maybe Command
+command ts = case ts of
+  [Word "product", s, n, p] -> DefineProduct <$> skuOf s <*> nameOf n <*> priceOf p <*> Just 0 <*> Just ByUnit
+  [Word "product", s, n, p, Word "kg"] -> DefineProduct <$> skuOf s <*> nameOf n <*> priceOf p <*> Just 0 <*> Just ByKilo
+  [Word "product", s, n, p, t] -> DefineProduct <$> skuOf s <*> nameOf n <*> priceOf p <*> taxOf t <*> Just ByUnit
+  [Word "product", s, n, p, t, Word "kg"] -> DefineProduct <$> skuOf s <*> nameOf n <*> priceOf p <*> taxOf t <*> Just ByKilo
+  [Word "bulk", s, q, p] -> DefineBulk <$> skuOf s <*> qtyOf q <*> priceOf p
+  (Word "code" : c : d : skus) -> DefineCode <$> skuOf c <*> discountOf d <*> skusOf skus
+  [Word "use", o, Word "none"] -> UseCode <$> numberOf o <*> Just Nothing
+  [Word "use", o, c] -> UseCode <$> numberOf o <*> (Just <$> skuOf c)
+  [Word "warehouse", w] -> NewWarehouse <$> skuOf w
+  [Word "receive", s, q] -> Receive <$> skuOf s <*> qtyOf q <*> Just Nothing
+  [Word "receive", s, q, w] -> Receive <$> skuOf s <*> qtyOf q <*> (Just <$> skuOf w)
+  [Word "move", s, q, f, t] -> Move <$> skuOf s <*> qtyOf q <*> skuOf f <*> skuOf t
+  [Word "stock"] -> Just ShowStock
+  [Word "order", c] -> NewOrder <$> nameOf c
+  [Word "add", o, s, q] -> AddLine <$> numberOf o <*> skuOf s <*> qtyOf q
+  [Word "remove", o, s] -> RemoveLine <$> numberOf o <*> skuOf s
+  [Word "place", o] -> PlaceOrder <$> numberOf o
+  [Word "ship", o] -> ShipOrder <$> numberOf o <*> Just Nothing
+  [Word "ship", o, w] -> ShipOrder <$> numberOf o <*> (Just <$> skuOf w)
+  [Word "cancel", o] -> CancelOrder <$> numberOf o
+  [Word "show", o] -> ShowOrder <$> numberOf o
+  [Word "orders"] -> Just (ListOrders Nothing)
+  [Word "orders", w] -> ListOrders . Just <$> stateOf w
+  [Word "return", o, s, q] -> ReturnLine <$> numberOf o <*> skuOf s <*> qtyOf q <*> Just Nothing
+  [Word "return", o, s, q, w] -> ReturnLine <$> numberOf o <*> skuOf s <*> qtyOf q <*> (Just <$> skuOf w)
+  [Word "pay", c, a] -> Pay <$> nameOf c <*> priceOf a
+  [Word "balance", c] -> Balance <$> nameOf c
+  [Word "customers"] -> Just Customers
+  [Word "limit", c, Word "none"] -> SetLimit <$> nameOf c <*> Just Nothing
+  [Word "limit", c, a] -> SetLimit <$> nameOf c <*> (Just <$> amountOf a)
+  _ -> Nothing
+
+-- A SKU: a capital letter, then capital letters, digits and "-".
+skuOf :: Token -> Maybe Sku
+skuOf (Word w) = if isSku w then Just w else Nothing
+skuOf (Quoted _) = Nothing
+
+isSku :: String -> Bool
+isSku w = not (S.null w) && S.all (`elem` ['A' .. 'Z']) (S.take 1 w) && S.all ok w
+  where
+    ok c = c `elem` ['A' .. 'Z'] || isDigit c || c == '-'
+
+-- An ORDER: a whole number of one to six digits that does not start with 0.
+numberOf :: Token -> Maybe Integer
+numberOf (Word w) = if isNatural w then Just (digitsValue w) else Nothing
+numberOf (Quoted _) = Nothing
+
+isNatural :: String -> Bool
+isNatural w = S.length w <= 6 && not (S.null w) && S.all isDigit w && S.take 1 w /= "0"
+
+-- A QTY, in thousandths: as an ORDER, or with decimals (2.5, 0.125), and above 0.
+qtyOf :: Token -> Maybe Qty
+qtyOf (Word w) = parseQuantity w
+qtyOf (Quoted _) = Nothing
+
+-- The SKUs that a code is for: none of them written means all of them, which is Nothing.
+skusOf :: [Token] -> Maybe (Maybe [Sku])
+skusOf [] = Just Nothing
+skusOf ts = Just <$> mapM skuOf ts
+
+-- A TAX: a percent from 0% to 100%.
+taxOf :: Token -> Maybe Percent
+taxOf (Word w) = parsePercent w
+taxOf (Quoted _) = Nothing
+
+-- A DISCOUNT: a percent from 1% to 100%, or an AMOUNT above 0.00.
+discountOf :: Token -> Maybe Discount
+discountOf (Word w) = case S.stripSuffix "%" w of
+  Just _ -> ByPercent <$> (parsePercent w >>= positive)
+  Nothing -> ByAmount <$> (parseAmount w >>= positive)
+discountOf (Quoted _) = Nothing
+
+positive :: Integer -> Maybe Integer
+positive n = if n > 0 then Just n else Nothing
+
+-- A NAME or CUSTOMER: a word, or a text between quotes of at least one character.
+nameOf :: Token -> Maybe Name
+nameOf (Word w) = Just w
+nameOf (Quoted q) = if S.null q then Nothing else Just q
+
+-- A PRICE: an AMOUNT above 0.00.
+priceOf :: Token -> Maybe Cents
+priceOf (Word w) = case parseAmount w of
+  Just c | c > 0 -> Just c
+  _ -> Nothing
+priceOf (Quoted _) = Nothing
+
+-- An AMOUNT, which may be 0.00.
+amountOf :: Token -> Maybe Cents
+amountOf (Word w) = parseAmount w
+amountOf (Quoted _) = Nothing
+
+stateOf :: Token -> Maybe OrderState
+stateOf (Word w) = find (\s -> stateName s == w) allStates
+stateOf (Quoted _) = Nothing

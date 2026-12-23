@@ -1,0 +1,47 @@
+diff -ru right/p1/Perform.hgo p1-D4/Perform.hgo
+--- right/p1/Perform.hgo	2026-12-22 13:50:57.371265806 -0300
++++ p1-D4/Perform.hgo	2026-12-22 14:05:19.581509587 -0300
+@@ -195,12 +195,12 @@
+     , ["order " ++ show n ++ " waits for " ++ sku.text]
+     )
+ 
+--- Reserves all that the bill has, or says the first product of which there is not enough.
++-- Reserves all that the bill has, and then the order does not wait, or says the first product of which there is not enough.
+ place :: OrderId -> Order -> Bill -> Shop -> Either Sku Shop
+ place n order bill shop = do
+   pending <- concat <$> traverse (loadsFor . (.item)) bill.lines
+   let dispatch = Dispatch {pending, parcels = [], returns = Map.empty}
+-  Right (onLoads Stock.reserve pending (setPhase n order (Active bill dispatch) shop))
++  Right (onLoads Stock.reserve pending (setPhase n order (Active bill dispatch) shop)) {queue = filter (/= n) shop.queue}
+   where
+     loadsFor item = case Map.lookup item.sku shop.products >>= Stock.allocate shop.warehouses item.quantity . (.shelves) of
+       Nothing -> Left item.sku
+@@ -208,17 +208,17 @@
+ 
+ -- Places those that wait and for which there is now enough, from the first, and says which.
+ placeQueued :: Shop -> (Shop, [String])
+-placeQueued shop = procedure
+-  var after = shop {queue = []}
+-  var waiting = []
+-  var said = []
+-  for n in shop.queue do
+-    case placeIfEnough n after of
+-      Nothing -> waiting := n : waiting
+-      Just placed -> do
+-        after := placed
+-        said := ("order " ++ show n ++ " placed") : said
+-  (after {queue = reverse waiting}, reverse said)
++placeQueued = placeFrom 0
++
++-- The same, from this place of the queue on.
++placeFrom :: Int -> Shop -> (Shop, [String])
++placeFrom i shop = case shop.queue !! i of
++  Nothing -> (shop, [])
++  Just n -> case placeIfEnough n shop of
++    Nothing -> placeFrom (i + 1) shop
++    Just placed ->
++      let (after, said) = placeFrom (i + 1) placed
++       in (after, ("order " ++ show n ++ " placed") : said)
+ 
+ placeIfEnough :: OrderId -> Shop -> Maybe Shop
+ placeIfEnough n shop = do

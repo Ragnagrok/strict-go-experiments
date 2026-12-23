@@ -1,0 +1,40 @@
+diff -ru right/p3/internal/shop/order.go p3-D4/internal/shop/order.go
+--- right/p3/internal/shop/order.go	2026-12-22 13:50:39.025005693 -0300
++++ p3-D4/internal/shop/order.go	2026-12-22 14:04:04.913597387 -0300
+@@ -199,7 +199,8 @@
+ 	return nil
+ }
+ 
+-// reserve makes an order placed. There has to be enough of all its lines.
++// reserve makes an order placed, and it waits no more if it was waiting. There
++// has to be enough of all its lines.
+ func (s *Shop) reserve(o *order) {
+ 	for _, l := range o.lines {
+ 		l.reserved = s.allot(l.product, l.qty)
+@@ -208,6 +209,7 @@
+ 		}
+ 	}
+ 	o.state = Placed
++	s.waiting = slices.DeleteFunc(s.waiting, func(other *order) bool { return other == o })
+ }
+ 
+ // allot chooses the warehouses for a quantity: the first that has all of it
+@@ -232,16 +234,14 @@
+ // one that began to wait first, and returns them.
+ func (s *Shop) placeWaiting() []OrderNumber {
+ 	var placed []OrderNumber
+-	var still []*order
+-	for _, o := range s.waiting {
++	for i := 0; i < len(s.waiting); i++ {
++		o := s.waiting[i]
+ 		if o.lacking() != nil {
+-			still = append(still, o)
+ 			continue
+ 		}
+ 		s.reserve(o)
+ 		placed = append(placed, o.number)
+ 	}
+-	s.waiting = still
+ 	return placed
+ }
+ 

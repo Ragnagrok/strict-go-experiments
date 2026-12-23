@@ -1,0 +1,12 @@
+diff -ru right/p2/internal/script/render.go p2-B3/internal/script/render.go
+--- right/p2/internal/script/render.go	2026-12-22 13:52:12.453170931 -0300
++++ p2-B3/internal/script/render.go	2026-12-22 14:04:25.402202228 -0300
+@@ -66,7 +66,7 @@
+ func parcelLine(p shop.Parcel) string {
+ 	contents := make([]string, 0, len(p.Contents))
+ 	for _, c := range p.Contents {
+-		contents = append(contents, contentText(c))
++		contents = append(contents, fmt.Sprintf("%s %s", c.Quantity, c.SKU))
+ 	}
+ 	return fmt.Sprintf("parcel %d from %s: %s", p.Number, p.From, strings.Join(contents, ", "))
+ }

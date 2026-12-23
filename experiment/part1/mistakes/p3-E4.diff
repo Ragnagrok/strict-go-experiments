@@ -1,0 +1,48 @@
+diff -ru right/p3/internal/batch/batch.go p3-E4/internal/batch/batch.go
+--- right/p3/internal/batch/batch.go	2026-12-22 13:50:39.035850871 -0300
++++ p3-E4/internal/batch/batch.go	2026-12-22 14:04:04.913736931 -0300
+@@ -50,28 +50,21 @@
+ // runAll returns the result of each file, in their order, and the errors of all
+ // of them, counted.
+ func runAll(files []string) ([]result, []errorCount) {
+-	results := make([]result, len(files)) // each worker writes only those it takes
++	results := make([]result, len(files)) // each script writes only its own
+ 	var errs tally
+-	next := make(chan int)
+-	var workers sync.WaitGroup
+-	for range min(maxRunning, len(files)) {
+-		workers.Go(func() {
+-			for i := range next {
+-				results[i] = runFile(files[i], &errs)
+-			}
+-		})
++	places := make(chan struct{}, maxRunning)
++	var scripts sync.WaitGroup
++	for i, name := range files {
++		places <- struct{}{}
++		scripts.Go(func() { results[i] = runFile(name, places, &errs) })
+ 	}
+-	for i := range files {
+-		next <- i
+-	}
+-	close(next)
+-	workers.Wait()
++	scripts.Wait()
+ 	return results, errs.sorted()
+ }
+ 
+ // runFile reads the whole file before it runs anything: one that cannot be read
+ // to its end counts for nothing.
+-func runFile(name string, errs *tally) result {
++func runFile(name string, places <-chan struct{}, errs *tally) result {
+ 	text, err := os.ReadFile(name)
+ 	if err != nil {
+ 		return result{unreadable: true}
+@@ -85,6 +78,7 @@
+ 		}
+ 		return nil
+ 	})
++	<-places
+ 	if err != nil {
+ 		return result{unreadable: true}
+ 	}

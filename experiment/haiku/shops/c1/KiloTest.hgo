@@ -1,0 +1,173 @@
+-- Products sold by the kilo: decimal quantities, what they cost, and the errors of a unit that is not whole.
+module KiloTest
+  ( stockWritesKilos, costsRoundToTheCent, unitProductsStayWhole, kiloIsKeptAndTaxOptional
+  , kiloOrderAcrossWarehouses
+  ) where
+
+import Shop
+import Test.QuickCheck
+
+stockWritesKilos :: Property
+stockWritesKilos =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50 kg"
+    , "product PEN \"Blue pen\" 2.00"
+    , "receive APPLE 2.5"
+    , "receive APPLE 0.125"
+    , "stock"
+    , "receive PEN 3"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 1.25"
+    , "add 1 PEN 2"
+    , "show 1"
+    , "place 1"
+    , "show 1"
+    , "stock"
+    , "ship 1"
+    , "show 1"
+    , "stock"
+    ])
+  === unlines
+    [ "APPLE 2.625 kg"
+    , "PEN 0"
+    , "order 1"
+    , "order 1 Ana Paz: draft"
+    , "  1.25 kg x APPLE Red apple 1.50 = 1.88"
+    , "  2 x PEN Blue pen 2.00 = 4.00"
+    , "total 5.88"
+    , "order 1 Ana Paz: placed"
+    , "  1.25 kg x APPLE Red apple 1.50 = 1.88"
+    , "  2 x PEN Blue pen 2.00 = 4.00"
+    , "total 5.88"
+    , "APPLE 2.625 kg (1.25 kg reserved)"
+    , "PEN 3 (2 reserved)"
+    , "parcel 1 from MAIN: 1.25 kg APPLE, 2 PEN"
+    , "order 1 Ana Paz: shipped"
+    , "  1.25 kg x APPLE Red apple 1.50 = 1.88"
+    , "  2 x PEN Blue pen 2.00 = 4.00"
+    , "total 5.88"
+    , "parcel 1 from MAIN: 1.25 kg APPLE, 2 PEN"
+    , "APPLE 1.375 kg"
+    , "PEN 1"
+    ]
+
+-- A line costs its quantity by the price, rounded to the cent, a half up; a return gives back the same way.
+costsRoundToTheCent :: Property
+costsRoundToTheCent =
+  run (unlines
+    [ "product A \"Ay\" 0.05 kg"
+    , "receive A 1"
+    , "order Bo"
+    , "add 1 A 0.5"
+    , "place 1"
+    , "ship 1"
+    , "return 1 A 0.25"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 0.5 kg A"
+    , "refund 0.02"
+    , "order 1 Bo: shipped"
+    , "  0.5 kg x A Ay 0.05 = 0.03"
+    , "total 0.03"
+    , "parcel 1 from MAIN: 0.5 kg A"
+    , "returned 0.25 kg A 0.02"
+    ]
+
+-- A product sold by the unit is whole. Errors are in the order the spec gives: no order, no product, the unit, the state.
+unitProductsStayWhole :: Property
+unitProductsStayWhole =
+  run (unlines
+    [ "product PEN \"Blue pen\" 2.00"
+    , "product APPLE \"Red apple\" 1.50 kg"
+    , "product PEN \"Pen\" 2.00 kg"
+    , "product APPLE \"Apple\" 1.50"
+    , "product APPLE \"Apple\" 1.75 10% kg"
+    , "receive PEN 2.5"
+    , "receive PEN 2"
+    , "receive APPLE 1.5"
+    , "receive NOPE 2.5"
+    , "receive PEN 2.5 SOUTH"
+    , "order \"Ed\""
+    , "add 1 PEN 1.5"
+    , "add 1 APPLE 0.5"
+    , "add 1 PEN 1"
+    , "show 1"
+    , "stock"
+    ])
+  === unlines
+    [ "error: PEN is sold by the unit"
+    , "error: APPLE is sold by the kilo"
+    , "error: PEN is sold by the unit"
+    , "error: no product NOPE"
+    , "error: no warehouse SOUTH"
+    , "order 1"
+    , "error: PEN is sold by the unit"
+    , "order 1 Ed: draft"
+    , "  0.5 kg x APPLE Apple 1.75 = 0.88"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "net 2.88"
+    , "tax 10% 0.09"
+    , "total 2.97"
+    , "APPLE 1.5 kg"
+    , "PEN 2"
+    ]
+
+-- A kilo product keeps its kind, and its tax is optional.
+kiloIsKeptAndTaxOptional :: Property
+kiloIsKeptAndTaxOptional =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50 kg"
+    , "product APPLE \"Green apple\" 2.00"
+    , "product APPLE \"Big apple\" 2.00 10%"
+    , "product APPLE \"Gala\" 2.00 kg"
+    , "receive APPLE 1.5"
+    , "order \"Ed\""
+    , "add 1 APPLE 1"
+    , "show 1"
+    ])
+  === unlines
+    [ "error: APPLE is sold by the kilo"
+    , "error: APPLE is sold by the kilo"
+    , "order 1"
+    , "order 1 Ed: draft"
+    , "  1 kg x APPLE Gala 2.00 = 2.00"
+    , "total 2.00"
+    ]
+
+-- A kilo product in two warehouses: its stock lines, the reserved part and the parcels of each.
+kiloOrderAcrossWarehouses :: Property
+kiloOrderAcrossWarehouses =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50 kg"
+    , "receive APPLE 6"
+    , "warehouse SOUTH"
+    , "receive APPLE 2.75 SOUTH"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 1.25"
+    , "place 1"
+    , "stock"
+    , "ship 1 MAIN"
+    , "return 1 APPLE 0.5"
+    , "show 1"
+    , "balance \"Ana Paz\""
+    , "stock"
+    ])
+  === unlines
+    [ "order 1"
+    , "APPLE 8.75 kg (1.25 kg reserved)"
+    , "  MAIN 6 kg (1.25 kg reserved)"
+    , "  SOUTH 2.75 kg"
+    , "parcel 1 from MAIN: 1.25 kg APPLE"
+    , "refund 0.75"
+    , "order 1 Ana Paz: shipped"
+    , "  1.25 kg x APPLE Red apple 1.50 = 1.88"
+    , "total 1.88"
+    , "parcel 1 from MAIN: 1.25 kg APPLE"
+    , "returned 0.5 kg APPLE 0.75"
+    , "Ana Paz owes 1.13"
+    , "APPLE 8 kg"
+    , "  MAIN 5.25 kg"
+    , "  SOUTH 2.75 kg"
+    ]

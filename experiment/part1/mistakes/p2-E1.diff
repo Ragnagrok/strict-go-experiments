@@ -1,0 +1,37 @@
+diff -ru right/p2/internal/batch/tally.go p2-E1/internal/batch/tally.go
+--- right/p2/internal/batch/tally.go	2026-12-22 13:52:12.456170942 -0300
++++ p2-E1/internal/batch/tally.go	2026-12-22 14:04:25.402747820 -0300
+@@ -3,7 +3,6 @@
+ import (
+ 	"cmp"
+ 	"slices"
+-	"sync"
+ )
+ 
+ // ErrorCount is how many times an error came.
+@@ -14,24 +13,19 @@
+ 
+ // tally counts the errors of all the scripts while they run.
+ type tally struct {
+-	mu     sync.Mutex
+ 	counts map[string]int
+ }
+ 
+ func newTally() *tally {
+-	return &tally{mu: sync.Mutex{}, counts: map[string]int{}}
++	return &tally{counts: map[string]int{}}
+ }
+ 
+ func (t *tally) add(text string) {
+-	t.mu.Lock()
+-	defer t.mu.Unlock()
+ 	t.counts[text]++
+ }
+ 
+ // sorted gives the errors from the one that came the most, and by their text those that came as many times.
+ func (t *tally) sorted() []ErrorCount {
+-	t.mu.Lock()
+-	defer t.mu.Unlock()
+ 	counts := make([]ErrorCount, 0, len(t.counts))
+ 	for text, count := range t.counts {
+ 		counts = append(counts, ErrorCount{Text: text, Count: count})

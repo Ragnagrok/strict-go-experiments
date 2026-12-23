@@ -1,0 +1,210 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/nobody_test.go new/internal/script/nobody_test.go
+--- base/a/internal/script/nobody_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/nobody_test.go	2026-12-22 17:50:07.950743961 -0300
+@@ -0,0 +1,52 @@
++package script
++
++import (
++	"strings"
++	"testing"
++)
++
++// An order with no name is of nobody: it is written with no name, it has no
++// account, and it counts in the reports as any other order.
++func TestOrderOfNobody(t *testing.T) {
++	for _, c := range []struct{ name, input, want string }{
++		{"show and orders",
++			"order\nshow 1\norders\n",
++			"order 1\norder 1: draft\ntotal 0.00\n1 draft 0.00\n"},
++		{"numbers go on with the named ones",
++			"order Ana\norder\norder Bo\nshow 2\norders placed\n",
++			"order 1\norder 2\norder 3\norder 2: draft\ntotal 0.00\n"},
++		{"sold, taxed and reported as any order",
++			"product PEN \"Blue pen\" 2.00 21%\nreceive PEN 5\norder\nadd 1 PEN 2\nplace 1\nship 1\nshow 1\norders shipped\nreport sales\nreport taxes\n",
++			"order 1\n" +
++				"parcel 1 from MAIN: 2 PEN\n" +
++				"order 1: shipped\n" +
++				"  2 x PEN Blue pen 2.00 = 4.00\n" +
++				"net 4.00\n" +
++				"tax 21% 0.84\n" +
++				"total 4.84\n" +
++				"parcel 1 from MAIN: 2 PEN\n" +
++				"1 shipped 4.84\n" +
++				"PEN 2 4.84\n" +
++				"total 4.84\n" +
++				"21% 4.00 0.84\n"},
++		{"no account: not in the customers, nor in a balance",
++			"product PEN \"Blue pen\" 2.00\nreceive PEN 5\norder\nadd 1 PEN 2\nplace 1\ncustomers\nreport customers\n",
++			"order 1\n"},
++		{"no limit to check and no list to buy by",
++			"product PEN \"Blue pen\" 2.00\nlist TRADE PEN 0.50\nreceive PEN 5\norder\nadd 1 PEN 2\nplace 1\nshow 1\n",
++			"order 1\norder 1: placed\n  2 x PEN Blue pen 2.00 = 4.00\ntotal 4.00\n"},
++		{"a name that is not there does not make one",
++			"order\nbalance Ana\n",
++			"order 1\nerror: no customer Ana\n"},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			var got strings.Builder
++			if err := Print(strings.NewReader(c.input), &got); err != nil {
++				t.Fatal(err)
++			}
++			if got.String() != c.want {
++				t.Errorf("got:\n%s\nwant:\n%s", got.String(), c.want)
++			}
++		})
++	}
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/orders.go new/internal/script/orders.go
+--- base/a/internal/script/orders.go	2026-12-22 17:32:17.850273732 -0300
++++ new/internal/script/orders.go	2026-12-22 17:49:45.507575223 -0300
+@@ -7,8 +7,13 @@
+ 	"shop/internal/shop"
+ )
+ 
++// readOrder reads a new order, of the customer named, or of nobody if there is no
++// name.
+ func readOrder(a *args) action {
+-	customer := a.name()
++	var customer string
++	if a.more() {
++		customer = a.name()
++	}
+ 	return func(s *shop.Shop) ([]string, error) {
+ 		return []string{fmt.Sprintf("order %d", s.NewOrder(customer))}, nil
+ 	}
+@@ -89,7 +94,7 @@
+ 		var lines []string
+ 		for _, o := range s.Orders() {
+ 			if only == "" || o.State == only {
+-				lines = append(lines, fmt.Sprintf("%d %s %s %s", o.Number, o.Customer, o.State, o.Total))
++				lines = append(lines, summaryLine(o))
+ 			}
+ 		}
+ 		return lines, nil
+@@ -107,7 +112,7 @@
+ }
+ 
+ func orderLines(o shop.OrderDetail) []string {
+-	lines := []string{fmt.Sprintf("order %d %s: %s", o.Number, o.Customer, o.State)}
++	lines := []string{orderHeader(o.OrderSummary)}
+ 	lines = append(lines, billLines(o.Bill)...)
+ 	lines = append(lines, parcelLines(o.Parcels)...)
+ 	for _, r := range o.Returns {
+@@ -116,6 +121,23 @@
+ 	return lines
+ }
+ 
++// summaryLine is an order in short: its number, who it is for if anyone, its state
++// and its total.
++func summaryLine(o shop.OrderSummary) string {
++	if o.Customer == "" {
++		return fmt.Sprintf("%d %s %s", o.Number, o.State, o.Total)
++	}
++	return fmt.Sprintf("%d %s %s %s", o.Number, o.Customer, o.State, o.Total)
++}
++
++// orderHeader is the first line of an order, with its customer if it has one.
++func orderHeader(o shop.OrderSummary) string {
++	if o.Customer == "" {
++		return fmt.Sprintf("order %d: %s", o.Number, o.State)
++	}
++	return fmt.Sprintf("order %d %s: %s", o.Number, o.Customer, o.State)
++}
++
+ func billLines(b shop.Bill) []string {
+ 	var lines, taxes []string
+ 	for _, l := range b.Lines {
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/bill.go new/internal/shop/bill.go
+--- base/a/internal/shop/bill.go	2026-12-22 17:32:17.832214720 -0300
++++ new/internal/shop/bill.go	2026-12-22 17:49:45.507535807 -0300
+@@ -23,9 +23,13 @@
+ // termsToday are the terms of a draft as the shop is now.
+ func (s *Shop) termsToday(o *order) terms {
+ 	t := terms{offers: make(map[SKU]offer, len(o.lines)), code: s.codes[o.code]}
++	var list priceList // nobody buys by a list
++	if o.customer != nil {
++		list = o.customer.list
++	}
+ 	for _, l := range o.lines {
+ 		p := l.product
+-		t.offers[p.sku] = offer{name: p.name, price: p.priceFor(l.qty, o.customer.list), tax: p.tax}
++		t.offers[p.sku] = offer{name: p.name, price: p.priceFor(l.qty, list), tax: p.tax}
+ 	}
+ 	return t
+ }
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/order.go new/internal/shop/order.go
+--- base/a/internal/shop/order.go	2026-12-22 17:32:17.858273757 -0300
++++ new/internal/shop/order.go	2026-12-22 17:49:45.507509414 -0300
+@@ -31,7 +31,7 @@
+ 
+ type order struct {
+ 	number   OrderNumber
+-	customer *customer
++	customer *customer // nil for an order of nobody, which has no account
+ 	state    State
+ 	lines    []*line  // in the order they were added, one at most for each product
+ 	code     CodeName // of a draft; empty if it has none
+@@ -61,19 +61,31 @@
+ 	return fmt.Errorf("order %d has no %s", o.number, sku)
+ }
+ 
+-// NewOrder makes a draft with no lines.
++// NewOrder makes a draft with no lines. An empty name is an order of nobody: it
++// has no account, so it is in no customer's balance and limit.
+ func (s *Shop) NewOrder(customerName string) OrderNumber {
+-	c, ok := s.customers[customerName]
+-	if !ok {
+-		c = &customer{name: customerName}
+-		s.customers[customerName] = c
++	o := &order{number: OrderNumber(len(s.orders) + 1), state: Draft}
++	if customerName != "" {
++		c, ok := s.customers[customerName]
++		if !ok {
++			c = &customer{name: customerName}
++			s.customers[customerName] = c
++		}
++		o.customer = c
++		c.orders = append(c.orders, o)
+ 	}
+-	o := &order{number: OrderNumber(len(s.orders) + 1), customer: c, state: Draft}
+ 	s.orders = append(s.orders, o)
+-	c.orders = append(c.orders, o)
+ 	return o.number
+ }
+ 
++// customerName is the name of the customer of an order, "" for nobody.
++func (o *order) customerName() string {
++	if o.customer == nil {
++		return ""
++	}
++	return o.customer.name
++}
++
+ // Add puts more of a product in a draft.
+ func (s *Shop) Add(n OrderNumber, sku SKU, qty Qty) error {
+ 	o, err := s.order(n)
+@@ -193,7 +205,7 @@
+ }
+ 
+ func (o *order) summary(b Bill) OrderSummary {
+-	return OrderSummary{Number: o.number, Customer: o.customer.name, State: o.state, Total: b.Total}
++	return OrderSummary{Number: o.number, Customer: o.customerName(), State: o.state, Total: b.Total}
+ }
+ 
+ // IsWaiting tells if there is such an order and it waits.
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/place.go new/internal/shop/place.go
+--- base/a/internal/shop/place.go	2026-12-22 17:30:24.361910975 -0300
++++ new/internal/shop/place.go	2026-12-22 17:49:45.507550707 -0300
+@@ -16,8 +16,10 @@
+ 		return "", fmt.Errorf("order %d is empty", n)
+ 	}
+ 	today := s.termsToday(o)
+-	if err := o.customer.checkLimit(today.bill(o.lines).Total); err != nil {
+-		return "", err
++	if o.customer != nil {
++		if err := o.customer.checkLimit(today.bill(o.lines).Total); err != nil {
++			return "", err
++		}
+ 	}
+ 
+ 	o.fixed = &today

@@ -1,0 +1,20 @@
+product APPLE "Red apple" 1.50 10% kg
+product PEN "Blue pen" 2.00 21%
+product PEN Pen 2.10 kg
+product pen Pen 2.00
+bulk PEN 10 1.80
+list TRADE PEN 1.90
+code SPRING 10% APPLE
+code FIVE 5.00
+order "Ana Paz"
+assign "Ana Paz" TRADE
+add 1 APPLE 1.25
+add 1 PEN 2
+use 1 SPRING
+show 1
+add 1 PEN 8
+use 1 FIVE
+show 1
+assign "Ana Paz" none
+use 1 none
+show 1

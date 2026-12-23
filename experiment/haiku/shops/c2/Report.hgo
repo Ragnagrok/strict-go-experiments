@@ -1,0 +1,64 @@
+-- What the stock, an order, the list of orders and a parcel answer, as lines of text.
+module Report (stockLines, orderLines, orderListLines, parcelLine, balanceLine, customerLines) where
+
+import Data.List (intercalate)
+import qualified Data.Map as Map
+import Data.Maybe (isJust, mapMaybe)
+import Model
+import Money
+import Pricing
+import Store
+
+-- A line for each product, in the order of its SKU, with what the warehouses have of it together. When there is
+-- more than one warehouse, a line follows for each that has any of it, in the order the warehouses were made.
+stockLines :: Store -> [String]
+stockLines st = concat [productLines s | s <- Map.keys (st.products)]
+  where
+    productLines s = (s ++ " " ++ quantityText st s (totalOnHand s st) ++ reservedText s (totalHeld s st)) : warehouseLines s
+    warehouseLines s = if length (st.warehouses) > 1
+      then ["  " ++ w ++ " " ++ quantityText st s (onHandAt w s st) ++ reservedText s (heldAt w s st) | w <- st.warehouses, onHandAt w s st > 0]
+      else []
+    reservedText s r = if r > 0 then " (" ++ quantityText st s r ++ " reserved)" else ""
+
+-- The order, its lines at their prices, then what the bill has beyond them, and its total; then its parcels.
+orderLines :: Store -> OrderNo -> Order -> [String]
+orderLines st n o =
+  ("order " ++ show n ++ " " ++ o.customer ++ ": " ++ stateName (o.status))
+    : map line (pricedLines st o)
+    ++ billText (billOf st o)
+    ++ zipWith (parcelLine st) [1 ..] (o.parcels)
+    ++ returnLines st o
+  where
+    line l = "  " ++ quantityText st (l.pSku) (l.pQty) ++ " x " ++ (l.pSku) ++ " " ++ (l.pName) ++ " " ++ showCents (l.pUnit) ++ " = " ++ showCents (lineCost l)
+
+-- A line for each product with returns, in the order of the lines: how many came back, and what was given back for them.
+returnLines :: Store -> Order -> [String]
+returnLines st o = mapMaybe (\(s, _) -> fmap (\r -> "returned " ++ quantityText st s (r.returnedQty) ++ " " ++ s ++ " " ++ showCents (r.givenBack)) (Map.lookup s (o.returns))) (o.items)
+
+-- The code, the net and the taxes, where there are any, then the total.
+billText :: Bill -> [String]
+billText b = codeText ++ netText ++ map taxText (b.billTaxes) ++ ["total " ++ showCents (b.billTotal)]
+  where
+    codeText = maybe [] (\(c, taken) -> ["code " ++ c ++ " -" ++ showCents taken]) (b.billCode)
+    netText = if isJust (b.billCode) || not (null (b.billTaxes)) then ["net " ++ showCents (b.billNet)] else []
+    taxText (r, t) = "tax " ++ show r ++ "% " ++ showCents t
+
+-- A line for each order by number, or only those in the state given. The total is the net and the taxes.
+orderListLines :: Maybe OrderState -> Store -> [String]
+orderListLines filt st =
+  [show n ++ " " ++ o.customer ++ " " ++ stateName (o.status) ++ " " ++ showCents ((billOf st o).billTotal) | (n, o) <- Map.toList (st.orders), maybe True (== o.status) filt]
+
+-- A parcel as ship writes it and show repeats it: its number in the order, where it left from, and what it has.
+parcelLine :: Store -> Int -> Parcel -> String
+parcelLine st k p = "parcel " ++ show k ++ " from " ++ p.parcelFrom ++ ": " ++ intercalate ", " [quantityText st s q ++ " " ++ s | (s, q) <- p.parcelItems]
+
+-- What a customer owes, as the balance says it: owes, owes nothing, or is owed.
+balanceLine :: Name -> Cents -> String
+balanceLine c owed
+  | owed > 0 = c ++ " owes " ++ showCents owed
+  | owed == 0 = c ++ " owes nothing"
+  | otherwise = c ++ " is owed " ++ showCents (negate owed)
+
+-- The balance of each customer, in the order of their names.
+customerLines :: Store -> [String]
+customerLines st = [balanceLine c (owedBy c st) | c <- customerNames st]

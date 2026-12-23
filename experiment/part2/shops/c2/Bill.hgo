@@ -1,0 +1,74 @@
+-- What an order costs: its lines, what a code takes from them, and the taxes. It knows nothing of the shop.
+module Bill (Sku, CodeName, Discount (..), Code (..), Line (..), Charge (..), Bill (..), bill, cost, costOf) where
+
+import qualified Data.Map as Map
+import Money
+import Quantity
+
+type Sku = String
+
+type CodeName = String
+
+data Discount = PercentOff Percent | AmountOff Money
+  deriving (Eq, Show)
+
+-- With no SKU in only, the code is for every product.
+data Code = Code {discount :: Discount, only :: [Sku]}
+  deriving (Eq, Show)
+
+-- The price is that of one, or of a kilo, without the tax.
+data Line = Line {sku :: Sku, quantity :: Quantity, name :: String, price :: Money, tax :: Percent}
+  deriving (Eq, Show)
+
+-- What a line comes to: what is left of its cost after the discount, and the tax of that.
+data Charge = Charge {line :: Line, net :: Money, tax :: Money}
+  deriving (Eq, Show)
+
+-- The code goes with all that it takes. The taxes are those of the rates that are not 0%, from the lowest.
+data Bill = Bill {charges :: [Charge], code :: Maybe (CodeName, Money), net :: Money, taxes :: [(Percent, Money)], due :: Money}
+  deriving (Eq, Show)
+
+bill :: Maybe (CodeName, Code) -> [Line] -> Bill
+bill used charged = Bill {charges, code, net, taxes, due = total (net : map snd taxes)}
+  where
+    taken = case used of
+      Just (_, given) -> takenBy given charged
+      Nothing -> map (const (Money 0)) charged
+    code = fmap (\(name, _) -> (name, total taken)) used
+    charges = zipWith charge charged taken
+    net = total (map (.net) charges)
+    taxes = Map.toList (Map.fromListWith plus [(each.line.tax, each.tax) | each <- charges, each.line.tax > Percent 0])
+
+charge :: Line -> Money -> Charge
+charge line off = Charge {line, net, tax = percentOf line.tax net}
+  where
+    net = cost line `minus` off
+
+-- What this much of a line costs, with the discount and the tax.
+costOf :: Quantity -> Charge -> Money
+costOf quantity each = share quantity.thousandths each.line.quantity.thousandths (each.net `plus` each.tax)
+
+-- What a line costs before any discount, rounded to the cent.
+cost :: Line -> Money
+cost line = share line.quantity.thousandths 1000 line.price
+
+-- What the code takes from each line, which is never more than the line costs.
+takenBy :: Code -> [Line] -> [Money]
+takenBy given charged = case given.discount of
+  PercentOff percent -> map (percentOf percent) costs
+  AmountOff amount -> spread amount costs
+  where
+    -- What each line has for the code to take from.
+    costs = [if isFor line then cost line else Money 0 | line <- charged]
+    isFor line = null given.only || line.sku `elem` given.only
+
+-- The amount goes to each cost in order, as much as it takes, until it is used up.
+spread :: Money -> [Money] -> [Money]
+spread amount costs = procedure
+  var left = amount
+  var parts = []
+  for each in costs do
+    let part = min left each
+    left := left `minus` part
+    parts := part : parts
+  reverse parts

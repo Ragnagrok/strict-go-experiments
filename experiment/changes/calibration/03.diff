@@ -1,0 +1,145 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/metre_test.go new/internal/script/metre_test.go
+--- base/a/internal/script/metre_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/metre_test.go	2026-12-22 17:51:02.211251835 -0300
+@@ -0,0 +1,72 @@
++package script
++
++import (
++	"strings"
++	"testing"
++)
++
++// A product sold by the metre is sold in parts, as one by the kilo is, and is
++// written with " m" in the place of " kg".
++func TestMetres(t *testing.T) {
++	const script = `product ROPE "Thick rope" 1.20 m
++product CLOTH Cloth 3.00 21% m
++product PEN Pen 2.00
++product ROPE "Thick rope" 1.20 kg
++product PEN Pen 2.00 m
++product ROPE "Thick rope" 1.25 21% m
++product ROPE "Thick rope" 1.25 m 21%
++receive ROPE 2.5
++receive ROPE 0.125
++receive PEN 3
++receive ROPE 1.5 m
++receive CLOTH 4
++order Ana
++add 1 ROPE 2.5
++add 1 CLOTH 0.5
++place 1
++show 1
++history ROPE
++stock
++`
++	const want = `error: ROPE is sold by the metre
++error: PEN is sold by the unit
++error: bad command
++error: bad command
++order 1
++order 1 Ana: placed
++  2.5 m x ROPE Thick rope 1.25 = 3.13
++  0.5 m x CLOTH Cloth 3.00 = 1.50
++net 4.63
++tax 21% 0.98
++total 5.61
+++2.5 m MAIN receive
+++0.125 m MAIN receive
++CLOTH 4 m (0.5 m reserved)
++PEN 3
++ROPE 2.625 m (2.5 m reserved)
++`
++	var got strings.Builder
++	if err := Print(strings.NewReader(script), &got); err != nil {
++		t.Fatal(err)
++	}
++	if got.String() != want {
++		t.Errorf("got:\n%s\nwant:\n%s", got.String(), want)
++	}
++}
++
++func TestMetreFormat(t *testing.T) {
++	for _, c := range []struct{ script, want string }{
++		{"product ROPE Rope 1.20 m\nreceive ROPE 0.125\nstock\n", "ROPE 0.125 m\n"},
++		{"product ROPE Rope 1.20 m\nreceive ROPE 3\nstock\n", "ROPE 3 m\n"},
++		{"product ROPE Rope 1.20 m\nstock\n", "ROPE 0 m\n"},
++		{"product ROPE Rope 1.20 m\nproduct ROPE Rope 1.20 kg\nproduct ROPE Rope 1.20\n", "error: ROPE is sold by the metre\nerror: ROPE is sold by the metre\n"},
++	} {
++		var got strings.Builder
++		if err := Print(strings.NewReader(c.script), &got); err != nil {
++			t.Fatal(err)
++		}
++		if got.String() != c.want {
++			t.Errorf("%q: got:\n%s\nwant:\n%s", c.script, got.String(), c.want)
++		}
++	}
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/products.go new/internal/script/products.go
+--- base/a/internal/script/products.go	2026-12-22 17:32:17.849270678 -0300
++++ new/internal/script/products.go	2026-12-22 17:50:08.419514043 -0300
+@@ -5,14 +5,10 @@
+ func readProduct(a *args) action {
+ 	sku, name, price := a.sku(), a.name(), a.price()
+ 	var tax shop.Percent
+-	kilo := a.skip("kg")
+-	if !kilo && a.more() {
++	unit, measured := soldBy(a)
++	if !measured && a.more() {
+ 		tax = a.percent()
+-		kilo = a.skip("kg")
+-	}
+-	unit := shop.Piece
+-	if kilo {
+-		unit = shop.Kilo
++		unit, _ = soldBy(a)
+ 	}
+ 	return silent(func(s *shop.Shop) error { return s.SetProduct(sku, name, price, tax, unit) })
+ }
+@@ -44,3 +40,15 @@
+ 	}
+ 	return silent(func(s *shop.Shop) error { return s.SetCode(name, discount, only) })
+ }
++
++// soldBy reads the word that says how a product is sold, if there is one: kg for
++// by the kilo, m for by the metre. Without it, it is by the unit.
++func soldBy(a *args) (shop.Unit, bool) {
++	switch {
++	case a.skip("kg"):
++		return shop.Kilo, true
++	case a.skip("m"):
++		return shop.Metre, true
++	}
++	return shop.Piece, false
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/units.go new/internal/shop/units.go
+--- base/a/internal/shop/units.go	2026-12-22 17:30:24.342708122 -0300
++++ new/internal/shop/units.go	2026-12-22 17:50:08.419487060 -0300
+@@ -70,19 +70,26 @@
+ const (
+ 	Piece Unit = iota // by the unit
+ 	Kilo              // by the kilo
++	Metre             // by the metre
+ )
+ 
+ func (u Unit) String() string {
+-	if u == Kilo {
++	switch u {
++	case Kilo:
+ 		return "kilo"
++	case Metre:
++		return "metre"
+ 	}
+ 	return "unit"
+ }
+ 
+ // Format writes a quantity of what is sold by this unit.
+ func (u Unit) Format(q Qty) string {
+-	if u == Kilo {
++	switch u {
++	case Kilo:
+ 		return q.String() + " kg"
++	case Metre:
++		return q.String() + " m"
+ 	}
+ 	return q.String()
+ }

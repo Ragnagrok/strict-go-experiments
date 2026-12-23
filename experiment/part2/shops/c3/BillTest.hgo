@@ -1,0 +1,83 @@
+module BillTest (percentsRoundHalfUp, amountIsUsedUpInOrder, codeIsForItsProducts, taxIsOfEachLine, addsUp, refundsAllInTheEnd, refundsRoundHalfUp) where
+
+import Bill
+import Money
+import Quantity
+import Test.QuickCheck
+
+money :: String -> Money
+money s = case readMoney s of
+  Just m -> m
+  Nothing -> error ("not money: " ++ s)
+
+percent :: Int -> Percent
+percent n = case readPercent (show n ++ "%") of
+  Just p -> p
+  Nothing -> error ("not a percent: " ++ show n)
+
+line :: String -> Quantity -> String -> Int -> Line
+line sku qty price tax = Line {sku, qty, terms = Terms {name = "x", price = money price, tax = percent tax, measure = Unit}}
+
+taken :: Bill -> Maybe (String, String)
+taken b = (\(code, m) -> (code, showMoney m)) <$> b.taken
+
+taxes :: Bill -> [(String, String)]
+taxes b = [(showPercent rate, showMoney m) | (rate, m) <- b.taxes]
+
+percentsRoundHalfUp :: Property
+percentsRoundHalfUp =
+  [showMoney (percentOf (percent p) (money m)) | (p, m) <- [(50, "0.01"), (49, "0.01"), (10, "0.05"), (10, "0.04"), (0, "9.99"), (100, "9.99")]]
+    === ["0.01", "0.00", "0.01", "0.00", "0.00", "9.99"]
+
+amountIsUsedUpInOrder :: Property
+amountIsUsedUpInOrder =
+  [(taken b, showMoney b.net, taxes b) | b <- map off ["1.50", "3.00", "99.00"]]
+    === [ (Just ("C", "1.50"), "2.50", [("10%", "0.05"), ("21%", "0.42")])
+        , (Just ("C", "3.00"), "1.00", [("10%", "0.00"), ("21%", "0.21")])
+        , (Just ("C", "4.00"), "0.00", [("10%", "0.00"), ("21%", "0.00")])
+        ]
+  where
+    off amount = bill (Just ("C", Code {discount = AmountOff (money amount), skus = []})) [line "B" 2 "1.00" 10, line "A" 1 "2.00" 21]
+
+codeIsForItsProducts :: Property
+codeIsForItsProducts =
+  [taken (bill (Just ("C", Code {discount, skus})) sold) | discount <- [PercentOff (percent 10), AmountOff (money "5.00")], skus <- [["A"], ["X"], []]]
+    === [Just ("C", m) | m <- ["0.20", "0.00", "0.40", "2.00", "0.00", "4.00"]]
+  where
+    sold = [line "B" 2 "1.00" 10, line "A" 1 "2.00" 21]
+
+-- Each line is rounded, and not their sum.
+taxIsOfEachLine :: Property
+taxIsOfEachLine =
+  [taxes (bill Nothing sold) | sold <- [[line "A" 1 "0.05" 10, line "B" 1 "0.05" 10], [line "A" 1 "0.04" 10, line "C" 1 "1.00" 4, line "D" 1 "1.00" 0, line "B" 1 "0.04" 10]]]
+    === [[("10%", "0.02")], [("4%", "0.04"), ("10%", "0.00")]]
+
+-- What was taken and the net are what the lines cost, nothing goes below zero, and the total is the net and the taxes.
+addsUp :: [(Positive Int, NonNegative Int)] -> Positive Int -> Bool -> Property
+addsUp picks (Positive n) isPercent = conjoin
+  [ plus off b.net === sumOf (map cost sold)
+  , property (b.net >= zero && off >= zero)
+  , b.total === sumOf (b.net : map snd b.taxes)
+  , b.total === sumOf [plus c.net c.tax | c <- b.charges]
+  ]
+  where
+    sold = [line sku (fromInt qty) "0.35" (mod t 101) | (sku, (Positive qty, NonNegative t)) <- zip (cycle ["A", "B", "C"]) picks]
+    discount = if isPercent then PercentOff (percent (mod n 100 + 1)) else AmountOff (costOf (fromInt n) (money "0.45"))
+    b = bill (Just ("C", Code {discount, skus = ["A", "C"]})) sold
+    off = maybe zero snd b.taken
+
+-- The last line costs so much that, times its units, it does not fit in an Int.
+refundsRoundHalfUp :: Property
+refundsRoundHalfUp =
+  [showMoney (refund n c) | (sold, ns) <- [(line "A" 2 "0.05" 10, [1, 2]), (line "B" 8 "0.01" 50, [1, 2, 3, 8]), (line "C" 999999 "9999999.99" 100, [999998, 999999])], c <- (bill Nothing [sold]).charges, n <- ns]
+    === ["0.06", "0.11", "0.02", "0.03", "0.05", "0.12", "19999959980000.04", "19999979980000.02"]
+
+-- Nothing for none, all for all, and never less for more.
+refundsAllInTheEnd :: Positive Int -> NonNegative Int -> NonNegative Int -> Property
+refundsAllInTheEnd (Positive many) (NonNegative cents) (NonNegative t) = conjoin
+  [ conjoin [refund 0 c === zero, refund qty c === plus c.net c.tax, property (and (zipWith (<=) given (drop 1 given)))]
+  | c <- (bill Nothing [Line {sku = "A", qty, terms = Terms {name = "x", price = costOf (fromInt cents) (money "0.01"), tax = percent (mod t 101), measure = Unit}}]).charges
+  , let given = [refund (fromInt n) c | n <- [0 .. many]]
+  ]
+  where
+    qty = fromInt many

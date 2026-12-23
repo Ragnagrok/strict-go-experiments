@@ -1,0 +1,176 @@
+-- A line of a script, read into a command.
+module Command (Command (..), readCommand) where
+
+import Amounts
+import Billing (Discount (..))
+import Data.Char (isDigit)
+import Data.List (find)
+import qualified Data.String as S
+import Names
+import Order (Stage, stageName)
+import Text.Read (readMaybe)
+
+data Command
+  = SetProduct Sku String Money Percent Measure
+  | SetBulk Sku Quantity Money
+  | SetCode CodeName Discount [Sku]
+  | AddWarehouse Warehouse
+  | Receive Sku Quantity Warehouse
+  | Move Sku Quantity Warehouse Warehouse
+  | ShowStock
+  | NewOrder Customer
+  | Add OrderId Sku Quantity
+  | Remove OrderId Sku
+  | UseCode OrderId (Maybe CodeName)
+  | Place OrderId
+  | Ship OrderId (Maybe Warehouse) -- Nothing is from all of them
+  | Cancel OrderId
+  | Return OrderId Sku Quantity Warehouse
+  | ShowOrder OrderId
+  | ListOrders (Maybe Stage) -- Nothing is all of them
+  | Pay Customer Money
+  | SetLimit Customer (Maybe Money)
+  | ShowBalance Customer
+  | ListCustomers
+  deriving (Eq, Show)
+
+-- A word, or what was between quotes, which can only be a name.
+data Token = Plain String | Quoted String
+  deriving (Eq, Show)
+
+-- Nothing for a line that is not of the form of a command.
+readCommand :: String -> Maybe Command
+readCommand line = tokens line >>= \case
+  Plain "product" : s : n : p : options -> do
+    (rate, measure) <- productOptions options
+    SetProduct <$> sku s <*> name n <*> price p <*> pure rate <*> pure measure
+  [Plain "bulk", s, q, p] -> SetBulk <$> sku s <*> quantity q <*> price p
+  Plain "code" : c : d : skus -> SetCode <$> codeName c <*> discount d <*> traverse sku skus
+  [Plain "warehouse", w] -> AddWarehouse <$> warehouse w
+  [Plain "receive", s, q] -> Receive <$> sku s <*> quantity q <*> pure mainWarehouse
+  [Plain "receive", s, q, w] -> Receive <$> sku s <*> quantity q <*> warehouse w
+  [Plain "move", s, q, from, to] -> Move <$> sku s <*> quantity q <*> warehouse from <*> warehouse to
+  [Plain "stock"] -> Just ShowStock
+  [Plain "order", c] -> NewOrder <$> name c
+  [Plain "add", o, s, q] -> Add <$> orderId o <*> sku s <*> quantity q
+  [Plain "remove", o, s] -> Remove <$> orderId o <*> sku s
+  [Plain "use", o, c] -> UseCode <$> orderId o <*> orNone codeName c
+  [Plain "place", o] -> Place <$> orderId o
+  [Plain "ship", o] -> Ship <$> orderId o <*> pure Nothing
+  [Plain "ship", o, w] -> Ship <$> orderId o <*> (Just <$> warehouse w)
+  [Plain "cancel", o] -> Cancel <$> orderId o
+  [Plain "return", o, s, q] -> Return <$> orderId o <*> sku s <*> quantity q <*> pure mainWarehouse
+  [Plain "return", o, s, q, w] -> Return <$> orderId o <*> sku s <*> quantity q <*> warehouse w
+  [Plain "show", o] -> ShowOrder <$> orderId o
+  [Plain "orders"] -> Just (ListOrders Nothing)
+  [Plain "orders", s] -> ListOrders . Just <$> stageNamed s
+  [Plain "pay", c, m] -> Pay <$> name c <*> price m
+  [Plain "limit", c, m] -> SetLimit <$> name c <*> orNone amount m
+  [Plain "balance", c] -> ShowBalance <$> name c
+  [Plain "customers"] -> Just ListCustomers
+  _ -> Nothing
+
+-- Nothing if there is a quote where it cannot be.
+tokens :: String -> Maybe [Token]
+tokens line = case S.uncons rest of
+  Nothing -> Just []
+  Just ('"', quoted) -> do
+    let (inside, after) = S.break (== '"') quoted
+    more <- S.stripPrefix "\"" after
+    if S.null inside || not (S.null more || S.isPrefixOf " " more) then Nothing else (Quoted inside :) <$> tokens more
+  Just _ -> do
+    let (word, more) = S.break (== ' ') rest
+    if S.elem '"' word then Nothing else (Plain word :) <$> tokens more
+  where
+    rest = S.dropWhile (== ' ') line
+
+-- The tax and the kg that may follow a price.
+productOptions :: [Token] -> Maybe (Percent, Measure)
+productOptions = \case
+  [] -> Just (Percent 0, ByUnit)
+  [Plain "kg"] -> Just (Percent 0, ByKilo)
+  [tax] -> (, ByUnit) <$> percent tax
+  [tax, Plain "kg"] -> (, ByKilo) <$> percent tax
+  _ -> Nothing
+
+name :: Token -> Maybe String
+name = \case
+  Plain s -> Just s
+  Quoted s -> Just s
+
+plain :: Token -> Maybe String
+plain = \case
+  Plain s -> Just s
+  Quoted _ -> Nothing
+
+-- The word none, or what the reader reads.
+orNone :: (Token -> Maybe a) -> Token -> Maybe (Maybe a)
+orNone reader = \case
+  Plain "none" -> Just Nothing
+  token -> Just <$> reader token
+
+stageNamed :: Token -> Maybe Stage
+stageNamed token = plain token >>= \word -> find ((== word) . stageName) [minBound .. maxBound]
+
+sku :: Token -> Maybe Sku
+sku token = Sku <$> capitals token
+
+warehouse :: Token -> Maybe Warehouse
+warehouse token = Warehouse <$> capitals token
+
+codeName :: Token -> Maybe CodeName
+codeName token = CodeName <$> capitals token
+
+-- A capital letter, and then capital letters, digits and hyphens.
+capitals :: Token -> Maybe String
+capitals token = do
+  word <- plain token
+  (first, rest) <- S.uncons word
+  word <$ must (isCapital first && S.all (\c -> isCapital c || isDigit c || c == '-') rest)
+  where
+    isCapital c = c >= 'A' && c <= 'Z'
+
+orderId :: Token -> Maybe OrderId
+orderId token = plain token >>= whole 6 >>= satisfying (> 0)
+
+-- One to six digits, and maybe a point and one to three more.
+quantity :: Token -> Maybe Quantity
+quantity token = do
+  (units, decimals) <- S.breakOn "." <$> plain token
+  n <- whole 6 units
+  thousandths <- if S.null decimals then Just 0 else S.stripPrefix "." decimals >>= fraction
+  satisfying (> 0) (Quantity (n * 1000 + thousandths))
+  where
+    fraction s = must (S.length s <= 3) *> digits (S.justifyLeft 3 '0' s) <* must (not (S.null s))
+
+-- Money, which may be 0.00.
+amount :: Token -> Maybe Money
+amount token = do
+  (units, decimals) <- S.breakOn "." <$> plain token
+  n <- whole 7 units
+  cents <- S.stripPrefix "." decimals
+  must (S.length cents == 2)
+  Money . (n * 100 +) <$> digits cents
+
+-- Money above 0.00.
+price :: Token -> Maybe Money
+price token = amount token >>= satisfying (> 0)
+
+percent :: Token -> Maybe Percent
+percent token = plain token >>= S.stripSuffix "%" >>= whole 3 >>= satisfying (<= 100) >>= pure . Percent
+
+discount :: Token -> Maybe Discount
+discount token = PercentOff <$> (percent token >>= satisfying (> Percent 0)) <|> AmountOff <$> price token
+
+-- A number of at most this many digits, with no 0 at the start unless it is 0.
+whole :: Int -> String -> Maybe Int
+whole most s = must (S.length s <= most && (s == "0" || not (S.isPrefixOf "0" s))) *> digits s
+
+digits :: String -> Maybe Int
+digits s = must (not (S.null s) && S.all (`elem` "0123456789") s) *> readMaybe s
+
+must :: Bool -> Maybe ()
+must holds = if holds then Just () else Nothing
+
+satisfying :: (a -> Bool) -> a -> Maybe a
+satisfying p x = x <$ must (p x)

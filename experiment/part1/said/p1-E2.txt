@@ -1,0 +1,20 @@
+./Perform.hgo:186:13: in lastOrder: type mismatch: expected IORef Int, got IO (IORef _)
+    |
+186 | lastOrder = newIORef 0
+    |             ^^^^^^^^
+
+./Perform.hgo:193:120: in newOrder, in numbered: type mismatch: expected IO Int, got Int
+    |
+193 |     numbered = shop {orders = Map.insert n (Order {customer, phase = Open (Basket {wanted = [], code = Nothing})}) shop.orders}
+    |                                                                                                                        ^^^^^^^
+
+This is the third argument of insert:
+
+    insert :: Ord a => a -> b -> Map a b -> Map a b
+
+The whole types:
+
+    expected: Map (IO Int) Order
+         got: Map Int Order
+
+Hint: pure turns a value into an action that gives it.

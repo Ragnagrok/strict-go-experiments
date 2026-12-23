@@ -1,0 +1,12 @@
+product PEN "Blue pen" 2.00
+warehouse SOUTH
+receive PEN 3
+receive PEN 3 SOUTH
+order Ana
+add 1 PEN 5
+place 1
+ship 1 SOUTH
+stock
+cancel 1
+show 1
+stock

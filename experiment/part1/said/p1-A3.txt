@@ -1,0 +1,4 @@
+./Perform.hgo:45:10: in perform: the type Maybe Shelf has no field held
+   |
+45 |     shelf.held - shelf.reserved >= quantity `orElse` NotEnoughIn sku from
+   |          ^^^^^

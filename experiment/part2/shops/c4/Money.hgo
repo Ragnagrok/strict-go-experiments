@@ -1,0 +1,67 @@
+-- Amounts of money, in cents, with no limit to how large a total can be, and percents of them.
+module Money (Money, Percent, zero, times, minus, total, shareOf, readMoney, showMoney, noPercent, percentOf, readPercent, showPercent) where
+
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Quantity (Quantity, thousandths)
+import Text.Read (readMaybe)
+
+newtype Money = Money Integer
+  deriving (Eq, Ord, Show)
+
+-- A whole one, from 0 to 100.
+newtype Percent = Percent Int
+  deriving (Eq, Ord, Show)
+
+zero :: Money
+zero = Money 0
+
+-- What a quantity costs at a price: rounded to the cent, and half a cent up.
+times :: Quantity -> Money -> Money
+times n (Money cents) = Money ((toInteger (thousandths n) * cents + 500) `div` 1000)
+
+minus :: Money -> Money -> Money
+minus (Money a) (Money b) = Money (a - b)
+
+total :: [Money] -> Money
+total amounts = Money (sum [cents | Money cents <- amounts])
+
+-- What a part of a quantity is of the cost of all of it: rounded to the cent, and half a cent up.
+shareOf :: Quantity -> Quantity -> Money -> Money
+shareOf part all' (Money cents) = Money ((2 * some * cents + whole) `div` (2 * whole))
+  where
+    some = toInteger (thousandths part)
+    whole = toInteger (thousandths all')
+
+-- One to seven digits, with no 0 at the start unless it is the only one, a point, and two digits.
+readMoney :: String -> Maybe Money
+readMoney s = case S.splitOn "." s of
+  [whole, cents]
+    | S.all isDigit whole
+    , S.all isDigit cents
+    , S.length whole >= 1
+    , S.length whole <= 7
+    , S.length cents == 2
+    , whole == "0" || not (S.isPrefixOf "0" whole) ->
+        Money <$> readMaybe (whole ++ cents)
+  _ -> Nothing
+
+showMoney :: Money -> String
+showMoney (Money cents) = show (cents `div` 100) ++ "." ++ S.justifyRight 2 '0' (show (cents `mod` 100))
+
+noPercent :: Percent
+noPercent = Percent 0
+
+-- Rounded to the cent, and half a cent up.
+percentOf :: Percent -> Money -> Money
+percentOf (Percent n) (Money cents) = Money ((toInteger n * cents + 50) `div` 100)
+
+-- From 0% to 100%, with no 0 at the start unless it is the only one.
+readPercent :: String -> Maybe Percent
+readPercent s = do
+  digits <- S.stripSuffix "%" s
+  n <- if S.all isDigit digits && S.length digits <= 3 then readMaybe digits else Nothing
+  if n <= 100 && (digits == "0" || not (S.isPrefixOf "0" digits)) then Just (Percent n) else Nothing
+
+showPercent :: Percent -> String
+showPercent (Percent n) = show n ++ "%"

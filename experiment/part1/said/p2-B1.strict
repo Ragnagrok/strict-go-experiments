@@ -1,0 +1,1 @@
+internal/shop/order.go:156:2: [cases] no case for Cancelled, Draft, Waiting

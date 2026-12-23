@@ -1,0 +1,572 @@
+-- The whole program: a script of commands in, and what it writes out. Only the names exported here are run.
+module ShopTest
+  ( saysNothing, skipsBlankAndComments, answersTheExample, stockShowsReserved, stockIsInSkuOrder
+  , errorsAreTriedInOrder, pricesFreezeAtPlace, cancelledDraftKeepsItsPrices, cancelReleasesStock
+  , badCommands, quotesOnlyAroundWords, receivedAddsUp
+  , taxesAndCodesAsInTheSpec, roundsHalfCentUp, amountTakesInOrderOfLines, percentCodeTakesFromItsSkus
+  , bulkPriceByLargestQuantity, productWithoutTaxIsZero, codeAndBulkFreezeAtPlace, useErrorsInOrder
+  , taxOfNothingIsWritten, badTaxCodeAndBulk
+  , warehousesAndStock, placeSplitsAcrossWarehouses, sendingAndCancel, warehouseErrorsInOrder
+  ) where
+
+import Shop
+import Test.QuickCheck
+
+saysNothing :: Property
+saysNothing = run "" === ""
+
+skipsBlankAndComments :: Property
+skipsBlankAndComments = run "   \n# a note\n  # indented\n\n" === ""
+
+answersTheExample :: Property
+answersTheExample =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50"
+    , "product PEN \"Blue pen\" 2.00"
+    , "receive APPLE 10"
+    , "receive PEN 5"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 2"
+    , "add 1 PEN 1"
+    , "place 1"
+    , "show 1"
+    , "orders"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Ana Paz: placed"
+    , "  2 x APPLE Red apple 1.50 = 3.00"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "total 5.00"
+    , "1 Ana Paz placed 5.00"
+    ]
+
+stockShowsReserved :: Property
+stockShowsReserved =
+  run (unlines
+    [ "product PEN \"Blue pen\" 2.00"
+    , "product APPLE \"Red apple\" 1.50"
+    , "receive APPLE 10"
+    , "order Ana"
+    , "add 1 APPLE 3"
+    , "place 1"
+    , "stock"
+    , "ship 1"
+    , "stock"
+    ])
+  === unlines ["order 1", "APPLE 10 (3 reserved)", "PEN 0", "parcel 1 from MAIN: 3 APPLE", "APPLE 7", "PEN 0"]
+
+-- By the code of each character: '-' comes before the digits, and those before the capitals.
+stockIsInSkuOrder :: Property
+stockIsInSkuOrder =
+  run "product B \"Bee\" 1.00\nproduct A1 \"One\" 1.00\nproduct A-Z \"Zed\" 1.00\nproduct A \"Ay\" 1.00\nstock\n"
+  === "A 0\nA-Z 0\nA1 0\nB 0\n"
+
+-- Each command is checked in the order the spec gives: no order, then no product, then the status.
+errorsAreTriedInOrder :: Property
+errorsAreTriedInOrder =
+  run (unlines
+    [ "add 9 NOPE 1"
+    , "order Ana"
+    , "add 1 NOPE 1"
+    , "product APPLE \"Red apple\" 1.50"
+    , "add 1 APPLE 1"
+    , "place 1"
+    , "receive APPLE 1"
+    , "place 1"
+    , "add 1 APPLE 1"
+    , "remove 1 PEN"
+    , "place 2"
+    , "order Bo"
+    , "remove 2 PEN"
+    , "ship 2"
+    , "cancel 1"
+    , "cancel 1"
+    , "ship 1"
+    ])
+  === unlines
+    [ "error: no order 9"
+    , "order 1"
+    , "error: no product NOPE"
+    , "order 1 waits for APPLE"
+    , "order 1 placed"
+    , "error: order 1 is placed"
+    , "error: order 1 is placed"
+    , "error: order 1 is placed"
+    , "error: no order 2"
+    , "order 2"
+    , "error: order 2 has no PEN"
+    , "error: order 2 is draft"
+    , "error: order 1 is cancelled"
+    , "error: order 1 is cancelled"
+    ]
+
+-- A draft shows the prices of today; once placed, an order keeps those of the moment it was placed.
+pricesFreezeAtPlace :: Property
+pricesFreezeAtPlace =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50"
+    , "receive APPLE 5"
+    , "order Ana"
+    , "add 1 APPLE 2"
+    , "show 1"
+    , "product APPLE \"Green apple\" 2.00"
+    , "show 1"
+    , "place 1"
+    , "product APPLE \"Big apple\" 3.00"
+    , "show 1"
+    , "orders"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Ana: draft"
+    , "  2 x APPLE Red apple 1.50 = 3.00"
+    , "total 3.00"
+    , "order 1 Ana: draft"
+    , "  2 x APPLE Green apple 2.00 = 4.00"
+    , "total 4.00"
+    , "order 1 Ana: placed"
+    , "  2 x APPLE Green apple 2.00 = 4.00"
+    , "total 4.00"
+    , "1 Ana placed 4.00"
+    ]
+
+cancelledDraftKeepsItsPrices :: Property
+cancelledDraftKeepsItsPrices =
+  run (unlines
+    [ "product PEN \"Pen\" 1.00"
+    , "order Bo"
+    , "add 1 PEN 3"
+    , "product PEN \"Pen\" 2.00"
+    , "cancel 1"
+    , "product PEN \"Ink\" 5.00"
+    , "show 1"
+    ])
+  === unlines ["order 1", "order 1 Bo: cancelled", "  3 x PEN Pen 2.00 = 6.00", "total 6.00"]
+
+cancelReleasesStock :: Property
+cancelReleasesStock =
+  run (unlines
+    [ "product PEN \"Pen\" 1.00"
+    , "receive PEN 2"
+    , "order Bo"
+    , "add 1 PEN 2"
+    , "place 1"
+    , "stock"
+    , "cancel 1"
+    , "stock"
+    ])
+  === unlines ["order 1", "PEN 2 (2 reserved)", "PEN 2"]
+
+badCommands :: Property
+badCommands =
+  run (unlines
+    [ "Product X \"Y\" 1.00"
+    , "product apple Y 1.00"
+    , "product X Y 0.00"
+    , "product X Y 01.00"
+    , "product X Y 1.5"
+    , "receive \"X\" 3"
+    , "receive X 0"
+    , "receive X 1000000"
+    , "stock now"
+    , "orders foo"
+    , "order Ana\"Paz"
+    , "order \"\""
+    , "show 01"
+    , "add 1 X"
+    , "lend 1"
+    ])
+  === unlines (replicate 15 "error: bad command")
+
+quotesOnlyAroundWords :: Property
+quotesOnlyAroundWords =
+  run "product P \"Blue pen\" 2.00\nproduct Q \"Blue pen\"x 2.00\n\"orders\"\nstock\n"
+  === "error: bad command\nerror: bad command\nP 0\n"
+
+receivedAddsUp :: Property
+receivedAddsUp = forAll (choose (1, 999999)) $ \a -> forAll (choose (1, 999999)) $ \b ->
+  run ("product X \"Thing\" 1.00\nreceive X " ++ show a ++ "\nreceive X " ++ show b ++ "\nstock\n")
+    === "X " ++ show (a + b) ++ "\n"
+
+-- The example of the spec: a bulk price, a code of 10% and two rates of tax.
+taxesAndCodesAsInTheSpec :: Property
+taxesAndCodesAsInTheSpec =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50 10%"
+    , "bulk APPLE 12 1.25"
+    , "product PEN \"Blue pen\" 2.00 21%"
+    , "receive APPLE 20"
+    , "receive PEN 5"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 12"
+    , "add 1 PEN 1"
+    , "code SPRING 10%"
+    , "use 1 SPRING"
+    , "place 1"
+    , "show 1"
+    , "orders"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Ana Paz: placed"
+    , "  12 x APPLE Red apple 1.25 = 15.00"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "code SPRING -1.70"
+    , "net 15.30"
+    , "tax 10% 1.35"
+    , "tax 21% 0.38"
+    , "total 17.03"
+    , "1 Ana Paz placed 17.03"
+    ]
+
+-- A half cent is rounded up: 10% of 0.05 is 0.01.
+roundsHalfCentUp :: Property
+roundsHalfCentUp =
+  run "product A \"Ay\" 0.05\ncode C 10%\norder Bo\nadd 1 A 1\nuse 1 C\nshow 1\n"
+  === unlines
+    [ "order 1"
+    , "order 1 Bo: draft"
+    , "  1 x A Ay 0.05 = 0.05"
+    , "code C -0.01"
+    , "net 0.04"
+    , "total 0.04"
+    ]
+
+-- An amount goes to the lines it is for, in the order of the lines, and never more than they cost.
+amountTakesInOrderOfLines :: Property
+amountTakesInOrderOfLines =
+  run (unlines
+    [ "product A \"Ay\" 3.00"
+    , "product B \"Bee\" 2.00"
+    , "product C \"Sea\" 1.00"
+    , "code BIG 5.00 A B"
+    , "code SMALL 1.50"
+    , "order Cy"
+    , "add 1 A 1"
+    , "add 1 B 1"
+    , "add 1 C 1"
+    , "use 1 BIG"
+    , "show 1"
+    , "use 1 SMALL"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Cy: draft"
+    , "  1 x A Ay 3.00 = 3.00"
+    , "  1 x B Bee 2.00 = 2.00"
+    , "  1 x C Sea 1.00 = 1.00"
+    , "code BIG -5.00"
+    , "net 1.00"
+    , "total 1.00"
+    , "order 1 Cy: draft"
+    , "  1 x A Ay 3.00 = 3.00"
+    , "  1 x B Bee 2.00 = 2.00"
+    , "  1 x C Sea 1.00 = 1.00"
+    , "code SMALL -1.50"
+    , "net 4.50"
+    , "total 4.50"
+    ]
+
+-- A percent code is for the SKUs it names only.
+percentCodeTakesFromItsSkus :: Property
+percentCodeTakesFromItsSkus =
+  run "product A \"Ay\" 3.00\nproduct B \"Bee\" 2.00\ncode HALF 50% B\norder Di\nadd 1 A 1\nadd 1 B 1\nuse 1 HALF\nshow 1\n"
+  === unlines
+    [ "order 1"
+    , "order 1 Di: draft"
+    , "  1 x A Ay 3.00 = 3.00"
+    , "  1 x B Bee 2.00 = 2.00"
+    , "code HALF -1.00"
+    , "net 4.00"
+    , "total 4.00"
+    ]
+
+-- The bulk price is that of the largest QTY the line reaches; given again for a QTY, it is the new price.
+bulkPriceByLargestQuantity :: Property
+bulkPriceByLargestQuantity =
+  run (unlines
+    [ "product X \"Thing\" 1.00"
+    , "bulk X 5 0.90"
+    , "bulk X 10 0.80"
+    , "bulk X 5 0.85"
+    , "order Di"
+    , "add 1 X 4"
+    , "show 1"
+    , "add 1 X 1"
+    , "show 1"
+    , "add 1 X 5"
+    , "show 1"
+    , "product X \"Big\" 2.00"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Di: draft"
+    , "  4 x X Thing 1.00 = 4.00"
+    , "total 4.00"
+    , "order 1 Di: draft"
+    , "  5 x X Thing 0.85 = 4.25"
+    , "total 4.25"
+    , "order 1 Di: draft"
+    , "  10 x X Thing 0.80 = 8.00"
+    , "total 8.00"
+    , "order 1 Di: draft"
+    , "  10 x X Big 0.80 = 8.00"
+    , "total 8.00"
+    ]
+
+-- A product defined again without a TAX is at 0%, and a line at 0% has no tax and no net.
+productWithoutTaxIsZero :: Property
+productWithoutTaxIsZero =
+  run "product P \"Pen\" 1.00 10%\nproduct P \"Pen\" 1.00\norder Ed\nadd 1 P 1\nshow 1\n"
+  === unlines ["order 1", "order 1 Ed: draft", "  1 x P Pen 1.00 = 1.00", "total 1.00"]
+
+-- A code and the bulk prices are those of the moment the order is placed; a code given again is the new one.
+codeAndBulkFreezeAtPlace :: Property
+codeAndBulkFreezeAtPlace =
+  run (unlines
+    [ "product P \"Pen\" 2.00"
+    , "bulk P 2 1.50"
+    , "receive P 5"
+    , "code C 50%"
+    , "order Fe"
+    , "add 1 P 2"
+    , "use 1 C"
+    , "place 1"
+    , "bulk P 2 1.00"
+    , "code C 10%"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Fe: placed"
+    , "  2 x P Pen 1.50 = 3.00"
+    , "code C -1.50"
+    , "net 1.50"
+    , "total 1.50"
+    ]
+
+-- The errors of use, code and bulk, each checked in the order the spec gives.
+useErrorsInOrder :: Property
+useErrorsInOrder =
+  run (unlines
+    [ "use 9 NOPE"
+    , "order Gu"
+    , "use 1 NOPE"
+    , "use 1 none"
+    , "place 1"
+    , "code NOPE2 5% APPLE"
+    , "bulk APPLE 2 1.00"
+    , "product APPLE \"Red apple\" 1.50"
+    , "code X 5% NOPE APPLE"
+    , "bulk APPLE 2 1.00"
+    , "use 1 X"
+    , "place 1"
+    , "use 1 none"
+    , "use 1 X"
+    , "receive APPLE 1"
+    , "add 1 APPLE 1"
+    , "place 1"
+    , "use 1 none"
+    , "use 1 X"
+    , "use 9 X"
+    ])
+  === unlines
+    [ "error: no order 9"
+    , "order 1"
+    , "error: no code NOPE"
+    , "error: order 1 is empty"
+    , "error: no product APPLE"
+    , "error: no product APPLE"
+    , "error: no product NOPE"
+    , "error: no code X"
+    , "error: order 1 is empty"
+    , "error: no code X"
+    , "error: order 1 is placed"
+    , "error: no code X"
+    , "error: no order 9"
+    ]
+
+-- A rate that no tax is taken from is still written, at 0.00, when a line of it has nothing left.
+taxOfNothingIsWritten :: Property
+taxOfNothingIsWritten =
+  run "product Q \"Q\" 1.00 10%\ncode ALL 100%\norder Hi\nadd 1 Q 1\nuse 1 ALL\nshow 1\n"
+  === unlines
+    [ "order 1"
+    , "order 1 Hi: draft"
+    , "  1 x Q Q 1.00 = 1.00"
+    , "code ALL -1.00"
+    , "net 0.00"
+    , "tax 10% 0.00"
+    , "total 0.00"
+    ]
+
+badTaxCodeAndBulk :: Property
+badTaxCodeAndBulk =
+  run (unlines
+    [ "product A \"B\" 1.00 10"
+    , "product A \"B\" 1.00 101%"
+    , "product A \"B\" 1.00 05%"
+    , "product A \"B\" 1.00 %"
+    , "code C 0%"
+    , "code C 101%"
+    , "code C 1.00%"
+    , "code C 0.00"
+    , "code C 5"
+    , "code c 5%"
+    , "code C"
+    , "code C 5% \"APPLE\""
+    , "bulk A 0 1.00"
+    , "bulk A 2 0.00"
+    , "bulk A 2"
+    , "use 1"
+    , "use 1 none extra"
+    , "use 1 \"none\""
+    , "use 01 none"
+    ])
+  === unlines (replicate 19 "error: bad command")
+
+-- A new warehouse is listed under the product, with each warehouse that has some; a place takes from the first with all.
+warehousesAndStock :: Property
+warehousesAndStock =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50"
+    , "receive APPLE 6"
+    , "warehouse SOUTH"
+    , "receive APPLE 4 SOUTH"
+    , "stock"
+    , "order Ana"
+    , "add 1 APPLE 3"
+    , "place 1"
+    , "stock"
+    ])
+  === unlines
+    [ "APPLE 10", "  MAIN 6", "  SOUTH 4"
+    , "order 1"
+    , "APPLE 10 (3 reserved)", "  MAIN 6 (3 reserved)", "  SOUTH 4"
+    ]
+
+-- With no warehouse that has all of a line, what each has free is taken in order; ship writes a parcel from each.
+placeSplitsAcrossWarehouses :: Property
+placeSplitsAcrossWarehouses =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50"
+    , "product PEN \"Blue pen\" 2.00"
+    , "receive APPLE 2"
+    , "receive PEN 1"
+    , "warehouse SOUTH"
+    , "receive APPLE 4 SOUTH"
+    , "order Ana"
+    , "add 1 APPLE 6"
+    , "add 1 PEN 1"
+    , "place 1"
+    , "stock"
+    , "ship 1"
+    , "stock"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "APPLE 6 (6 reserved)", "  MAIN 2 (2 reserved)", "  SOUTH 4 (4 reserved)"
+    , "PEN 1 (1 reserved)", "  MAIN 1 (1 reserved)"
+    , "parcel 1 from MAIN: 2 APPLE, 1 PEN"
+    , "parcel 2 from SOUTH: 4 APPLE"
+    , "APPLE 0"
+    , "PEN 0"
+    , "order 1 Ana: shipped"
+    , "  6 x APPLE Red apple 1.50 = 9.00"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "total 11.00"
+    , "parcel 1 from MAIN: 2 APPLE, 1 PEN"
+    , "parcel 2 from SOUTH: 4 APPLE"
+    ]
+
+-- Shipping one warehouse leaves the order sending; cancelling it then keeps what left, at the price it had.
+sendingAndCancel :: Property
+sendingAndCancel =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50"
+    , "product PEN \"Blue pen\" 2.00"
+    , "receive APPLE 2"
+    , "receive PEN 1"
+    , "warehouse SOUTH"
+    , "receive APPLE 4 SOUTH"
+    , "order Ana"
+    , "add 1 APPLE 6"
+    , "add 1 PEN 1"
+    , "place 1"
+    , "ship 1 MAIN"
+    , "orders sending"
+    , "stock"
+    , "cancel 1"
+    , "show 1"
+    , "stock"
+    , "orders"
+    , "ship 1 SOUTH"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 2 APPLE, 1 PEN"
+    , "1 Ana sending 11.00"
+    , "APPLE 4 (4 reserved)", "  SOUTH 4 (4 reserved)"
+    , "PEN 0"
+    , "order 1 Ana: shipped"
+    , "  2 x APPLE Red apple 1.50 = 3.00"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "total 5.00"
+    , "parcel 1 from MAIN: 2 APPLE, 1 PEN"
+    , "APPLE 4", "  SOUTH 4"
+    , "PEN 0"
+    , "1 Ana shipped 5.00"
+    , "error: order 1 is shipped"
+    ]
+
+-- Each warehouse command checks its errors in the order the spec gives: no product or order, then no warehouse, then the rest.
+warehouseErrorsInOrder :: Property
+warehouseErrorsInOrder =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50"
+    , "receive APPLE 1"
+    , "order Ana"
+    , "add 1 APPLE 1"
+    , "ship 9"
+    , "ship 1 SOUTH"
+    , "ship 1"
+    , "warehouse SOUTH"
+    , "warehouse SOUTH"
+    , "warehouse MAIN"
+    , "receive APPLE 1 EAST"
+    , "receive PEN 1 SOUTH"
+    , "move APPLE 1 EAST MAIN"
+    , "move APPLE 1 MAIN EAST"
+    , "move PEN 1 EAST MAIN"
+    , "move APPLE 2 MAIN SOUTH"
+    , "move APPLE 1 MAIN SOUTH"
+    , "move APPLE 2 SOUTH MAIN"
+    , "place 1"
+    , "ship 1 MAIN"
+    , "ship 1 EAST"
+    , "ship 1 SOUTH"
+    , "ship 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "error: no order 9"
+    , "error: no warehouse SOUTH"
+    , "error: order 1 is draft"
+    , "error: warehouse SOUTH exists"
+    , "error: warehouse MAIN exists"
+    , "error: no warehouse EAST"
+    , "error: no product PEN"
+    , "error: no warehouse EAST"
+    , "error: no warehouse EAST"
+    , "error: no product PEN"
+    , "error: not enough APPLE in MAIN"
+    , "error: not enough APPLE in SOUTH"
+    , "error: order 1 has nothing in MAIN"
+    , "error: no warehouse EAST"
+    , "parcel 1 from SOUTH: 1 APPLE"
+    , "error: order 1 is shipped"
+    ]

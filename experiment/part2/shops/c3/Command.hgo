@@ -1,0 +1,142 @@
+-- A line of the input, read into a command. Only the form of the line is looked at here.
+module Command (Command (..), Input (..), readInput) where
+
+import Bill (Code (..), Discount (..), Terms (..))
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Digits (isWhole)
+import Money (Money, Percent, noPercent, readMoney, readPercent, zero)
+import Order (State, readState)
+import Quantity (Measure (..), Quantity, readQuantity)
+import Text.Read (readMaybe)
+
+data Command
+  = Product String Terms
+  | NewWarehouse String
+  | Receive String Quantity (Maybe String)
+  | Move String Quantity String String
+  | Bulk String Quantity Money
+  | NewCode String Code
+  | Stock
+  | NewOrder String
+  | Add Int String Quantity
+  | Remove Int String
+  | Use Int (Maybe String)
+  | Place Int
+  | Ship Int (Maybe String)
+  | Cancel Int
+  | ShowOrder Int
+  | Orders (Maybe State)
+  | Return Int String Quantity (Maybe String)
+  | Pay String Money
+  | Balance String
+  | Customers
+  | Limit String (Maybe Money)
+  deriving (Eq, Show)
+
+-- Blank is a line that says nothing, or a comment.
+data Input = Blank | Bad | Good Command
+  deriving (Eq, Show)
+
+-- A word of a line: only a name can be Quoted.
+data Token = Bare String | Quoted String
+  deriving (Eq, Show)
+
+readInput :: String -> Input
+readInput line
+  | S.null text || S.isPrefixOf "#" text = Blank
+  | otherwise = maybe Bad Good (tokens text >>= command)
+  where
+    text = S.dropWhile (== ' ') line
+
+-- Nothing if there is a quote where it cannot be. Only a space separates: a tab is a character like others.
+tokens :: String -> Maybe [Token]
+tokens line = case S.uncons text of
+  Nothing -> Just []
+  Just ('"', rest) -> case S.break (== '"') rest of
+    (quoted, close)
+      | S.null quoted || S.null close || not (endsWord (S.drop 1 close)) -> Nothing
+      | otherwise -> (Quoted quoted :) <$> tokens (S.drop 1 close)
+  Just _ -> case S.break (== ' ') text of
+    (word, rest)
+      | S.elem '"' word -> Nothing
+      | otherwise -> (Bare word :) <$> tokens rest
+  where
+    text = S.dropWhile (== ' ') line
+    endsWord rest = S.null rest || S.isPrefixOf " " rest
+
+command :: [Token] -> Maybe Command
+command = \case
+  Bare "product" : Bare s : n : Bare p : rest -> do
+    (tax, measure) <- taxAndMeasure rest
+    Product <$> sku s <*> (Terms (text n) <$> price p <*> Just tax <*> Just measure)
+  [Bare "warehouse", Bare w] -> NewWarehouse <$> sku w
+  [Bare "receive", Bare s, Bare q] -> Receive <$> sku s <*> readQuantity q <*> Just Nothing
+  [Bare "receive", Bare s, Bare q, Bare w] -> Receive <$> sku s <*> readQuantity q <*> (Just <$> sku w)
+  [Bare "move", Bare s, Bare q, Bare from, Bare to] -> Move <$> sku s <*> readQuantity q <*> sku from <*> sku to
+  [Bare "bulk", Bare s, Bare q, Bare p] -> Bulk <$> sku s <*> readQuantity q <*> price p
+  Bare "code" : Bare c : Bare d : skus -> NewCode <$> sku c <*> (Code <$> discount d <*> traverse bareSku skus)
+  [Bare "stock"] -> Just Stock
+  [Bare "order", customer] -> Just (NewOrder (text customer))
+  [Bare "add", Bare o, Bare s, Bare q] -> Add <$> number o <*> sku s <*> readQuantity q
+  [Bare "remove", Bare o, Bare s] -> Remove <$> number o <*> sku s
+  [Bare "use", Bare o, Bare "none"] -> Use <$> number o <*> Just Nothing
+  [Bare "use", Bare o, Bare c] -> Use <$> number o <*> (Just <$> sku c)
+  [Bare "place", Bare o] -> Place <$> number o
+  [Bare "ship", Bare o] -> Ship <$> number o <*> Just Nothing
+  [Bare "ship", Bare o, Bare w] -> Ship <$> number o <*> (Just <$> sku w)
+  [Bare "cancel", Bare o] -> Cancel <$> number o
+  [Bare "show", Bare o] -> ShowOrder <$> number o
+  [Bare "orders"] -> Just (Orders Nothing)
+  [Bare "orders", Bare s] -> Orders . Just <$> readState s
+  [Bare "return", Bare o, Bare s, Bare q] -> Return <$> number o <*> sku s <*> readQuantity q <*> Just Nothing
+  [Bare "return", Bare o, Bare s, Bare q, Bare w] -> Return <$> number o <*> sku s <*> readQuantity q <*> (Just <$> sku w)
+  [Bare "pay", customer, Bare a] -> Pay (text customer) <$> price a
+  [Bare "balance", customer] -> Just (Balance (text customer))
+  [Bare "customers"] -> Just Customers
+  [Bare "limit", customer, Bare "none"] -> Just (Limit (text customer) Nothing)
+  [Bare "limit", customer, Bare a] -> Limit (text customer) . Just <$> readMoney a
+  _ -> Nothing
+
+-- How the line of a product ends: either may be left out.
+taxAndMeasure :: [Token] -> Maybe (Percent, Measure)
+taxAndMeasure = \case
+  [] -> Just (noPercent, Unit)
+  [Bare "kg"] -> Just (noPercent, Kilo)
+  [Bare t] -> (, Unit) <$> readPercent t
+  [Bare t, Bare "kg"] -> (, Kilo) <$> readPercent t
+  _ -> Nothing
+
+text :: Token -> String
+text = \case
+  Bare s -> s
+  Quoted s -> s
+
+bareSku :: Token -> Maybe String
+bareSku = \case
+  Bare s -> sku s
+  Quoted _ -> Nothing
+
+-- The code of a product, or of a discount or a warehouse, which are written the same.
+sku :: String -> Maybe String
+sku s = case S.uncons s of
+  Just (c, rest) | isCapital c, S.all (\r -> isCapital r || isDigit r || r == '-') rest -> Just s
+  _ -> Nothing
+  where
+    isCapital c = c >= 'A' && c <= 'Z'
+
+-- That of an order: one to six digits, with no 0 at the start.
+number :: String -> Maybe Int
+number s = if isWhole 6 s && s /= "0" then readMaybe s else Nothing
+
+-- An amount above 0.00.
+price :: String -> Maybe Money
+price s = case readMoney s of
+  Just p | p > zero -> Just p
+  _ -> Nothing
+
+-- A percent from 1%, or an amount above 0.00.
+discount :: String -> Maybe Discount
+discount s = case readPercent s of
+  Just p -> if p > noPercent then Just (PercentOff p) else Nothing
+  Nothing -> AmountOff <$> price s

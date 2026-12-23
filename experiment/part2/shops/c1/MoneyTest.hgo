@@ -1,0 +1,14 @@
+module MoneyTest (sharesRoundHalvesUp, sharesOfLargeAmounts, allTheShareIsTheAmount) where
+
+import Money
+import Test.QuickCheck
+
+sharesRoundHalvesUp :: Property
+sharesRoundHalvesUp = [share 100 1 3, share 100 2 3, share 5 1 2, share 1 1 2, share 1 1 3, share 0 1 3] === [33, 67, 3, 1, 0, 0]
+
+-- What is multiplied on the way does not fit in an Int.
+sharesOfLargeAmounts :: Property
+sharesOfLargeAmounts = share 999998999000001 999998 999999 === 999997999000002
+
+allTheShareIsTheAmount :: NonNegative Int -> Positive Int -> Property
+allTheShareIsTheAmount (NonNegative amount) (Positive n) = share amount n n === amount

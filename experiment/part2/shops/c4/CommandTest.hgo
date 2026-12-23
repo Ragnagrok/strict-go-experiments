@@ -1,0 +1,132 @@
+module CommandTest (readsNames, refusesMisplacedQuotes, readsNumbers, readsPrices, readsTaxes, readsUnits, readsDecimals, readsBulkPrices, readsCodes, readsUses, readsSkus, readsWarehouses, readsStates, readsReturns, readsAccounts, wantsTheExactForm, leavesOutBlanksAndComments) where
+
+import Command
+import Money
+import Quantity (Unit (..), readQuantity, whole)
+import Test.QuickCheck
+
+readsNames :: Property
+readsNames =
+  map readCommand ["order Ana", "  order   \"Ana  Paz\"  ", "order \" \"", "order #1", "order a\tb"]
+    === map (Just . NewOrder) ["Ana", "Ana  Paz", " ", "#1", "a\tb"]
+
+refusesMisplacedQuotes :: Property
+refusesMisplacedQuotes =
+  refused
+    [ "order \"\"", "order \"Ana", "order Ana\"", "order A\"n\"a", "order \"Ana\"Paz", "order \"Ana\"\"Paz\"", "\"order\" Ana"
+    , "receive \"APPLE\" 1", "receive APPLE \"1\"", "product APPLE Apple \"1.00\"", "orders \"placed\"", "stock \""
+    ]
+
+readsNumbers :: Property
+readsNumbers =
+  map readCommand ["place 1", "place 999999"] === [Just (Place 1), Just (Place 999999)]
+    .&&. refused ["place 0", "place 01", "place 1000000", "place -1", "place +1", "place 1.0", "place x", "place 1x"]
+
+readsPrices :: Property
+readsPrices =
+  map priceOf ["0.05", "1.50", "1200.00", "9999999.99"] === ["0.05", "1.50", "1200.00", "9999999.99"]
+    .&&. refused (map ("product A a " ++) ["0.00", "00.05", "01.50", "1", "1.5", "1.500", ".50", "1.", "12345678.00", "-1.00", "1,00", "1.0.0"])
+  where
+    priceOf s = case readCommand ("product A a " ++ s) of
+      Just (Product _ _ price _ _) -> showMoney price
+      _ -> "refused"
+
+readsTaxes :: Property
+readsTaxes =
+  map taxOf ["", " 0%", " 7%", " 100%"] === ["0%", "0%", "7%", "100%"]
+    .&&. refused (map ("product A a 1.00 " ++) ["00%", "07%", "101%", "1000%", "-1%", "1.5%", "%", "7", "7%%", "7 %", "\"7%\"", "7% 7%"])
+  where
+    taxOf s = case readCommand ("product A a 1.00" ++ s) of
+      Just (Product _ _ _ tax _) -> showPercent tax
+      _ -> "refused"
+
+readsUnits :: Property
+readsUnits =
+  map soldBy ["", " 5%", " kg", " 5% kg"] === [Just ("0%", Piece), Just ("5%", Piece), Just ("0%", Kilo), Just ("5%", Kilo)]
+    .&&. refused (map ("product A a 1.00 " ++) ["KG", "\"kg\"", "kg 5%", "kg kg", "5% kg kg", "5% \"kg\"", "101% kg", "unit"])
+  where
+    soldBy s = case readCommand ("product A a 1.00" ++ s) of
+      Just (Product _ _ _ tax unit) -> Just (showPercent tax, unit)
+      _ -> Nothing
+
+-- In every command that has a quantity, and not in the number of an order.
+readsDecimals :: Property
+readsDecimals =
+  map readCommand ["bulk A 2.50 1.00", "receive A 2.5", "receive A 2.5 S", "move A 2.5 S T", "add 1 A 2.5", "return 1 A 2.5", "return 1 A 2.5 S"]
+    === [ Bulk "A" <$> n <*> readMoney "1.00", Receive "A" <$> n <*> Just Nothing, Receive "A" <$> n <*> Just (Just "S")
+        , Move "A" <$> n <*> Just "S" <*> Just "T", Add 1 "A" <$> n, Return 1 "A" <$> n <*> Just Nothing, Return 1 "A" <$> n <*> Just (Just "S")
+        ]
+    .&&. refused ["add 1.5 A 1", "add 1 A 0.0", "receive A 1.2345", "receive A 2.5kg", "receive A 2.5 kg", "move A 01.5 S T", "return 1 A .5", "add 1 A \"2.5\""]
+  where
+    n = readQuantity "2.5"
+
+readsBulkPrices :: Property
+readsBulkPrices =
+  fmap (Bulk "A" (whole 10)) (readMoney "1.25") === readCommand "bulk A 10 1.25"
+    .&&. refused ["bulk A 10", "bulk A 0 1.25", "bulk A 10 0.00", "bulk a 10 1.25", "bulk A 10 1.25 5%", "bulk A 10 5%"]
+
+readsCodes :: Property
+readsCodes =
+  map readCommand ["code C-1 10%", "code C 100% B A", "code C 0.01 A"]
+    === [ codeOf "C-1" (PercentOff <$> readPercent "10%") []
+        , codeOf "C" (PercentOff <$> readPercent "100%") ["B", "A"]
+        , codeOf "C" (AmountOff <$> readMoney "0.01") ["A"]
+        ]
+    .&&. refused ["code", "code C", "code C A", "code C 0%", "code C 0.00", "code C 101%", "code C 5", "code none 5%", "code C 5% a", "code \"C\" 5%", "code C 5% \"A\""]
+  where
+    codeOf name discount skus = fmap (\d -> NewCode (Code {name, discount = d, skus})) discount
+
+readsUses :: Property
+readsUses =
+  map readCommand ["use 1 C", "use 1 none"] === [Just (Use 1 (Just "C")), Just (Use 1 Nothing)]
+    .&&. refused ["use 1", "use C", "use 0 C", "use 1 c", "use 1 None", "use 1 \"none\"", "use 1 \"C\"", "use 1 C C"]
+
+readsSkus :: Property
+readsSkus =
+  map readCommand ["receive A 1", "receive T-SHIRT2 1"] === [Just (Receive "A" (whole 1) Nothing), Just (Receive "T-SHIRT2" (whole 1) Nothing)]
+    .&&. refused ["receive apple 1", "receive Apple 1", "receive 2A 1", "receive -A 1", "receive A_B 1", "receive É 1"]
+
+readsWarehouses :: Property
+readsWarehouses =
+  map readCommand ["warehouse S-1", "receive A 2 S", "move A 2 S MAIN", "ship 1", "ship 1 S"]
+    === map Just [NewWarehouse "S-1", Receive "A" (whole 2) (Just "S"), Move "A" (whole 2) "S" "MAIN", Ship 1 Nothing, Ship 1 (Just "S")]
+    .&&. refused
+      [ "warehouse", "warehouse s", "warehouse \"S\"", "warehouse S T", "receive A 2 s", "receive A 2 \"S\"", "receive A 2 S T", "receive A S"
+      , "move A 2 S", "move A 0 S T", "move A S T", "move A 2 S T U", "move A 2 s T", "move A 2 S \"T\"", "ship 1 s", "ship 1 S T", "ship S"
+      ]
+
+readsStates :: Property
+readsStates =
+  map readCommand ["orders", "orders draft", "orders waiting", "orders placed", "orders sending", "orders shipped", "orders cancelled"]
+    === map (Just . Orders) [Nothing, Just Draft, Just Waiting, Just Placed, Just Sending, Just Shipped, Just Cancelled]
+
+readsReturns :: Property
+readsReturns =
+  map readCommand ["return 1 A 2", "return 1 A 2 S"] === [Just (Return 1 "A" (whole 2) Nothing), Just (Return 1 "A" (whole 2) (Just "S"))]
+    .&&. refused ["return", "return 1", "return 1 A", "return 1 A 0", "return 1 a 2", "return 0 A 2", "return 1 A 2 s", "return 1 A 2 \"S\"", "return 1 A 2 S T"]
+
+readsAccounts :: Property
+readsAccounts =
+  map readCommand ["pay \"Ana Paz\" 0.01", "balance Bo", "balance \"Ana Paz\"", "customers", "limit Bo 0.00", "limit \"Ana Paz\" none", "limit none none"]
+    === [ Pay "Ana Paz" <$> readMoney "0.01"
+        , Just (Balance "Bo")
+        , Just (Balance "Ana Paz")
+        , Just Customers
+        , Limit "Bo" . Just <$> readMoney "0.00"
+        , Just (Limit "Ana Paz" Nothing)
+        , Just (Limit "none" Nothing)
+        ]
+    .&&. refused
+      [ "pay Bo", "pay Bo 0.00", "pay Bo 1", "pay Bo \"1.00\"", "pay Bo none", "pay Ana Paz 1.00", "balance", "balance Ana Paz", "balance \"\""
+      , "customers Bo", "limit Bo", "limit Bo 1", "limit Bo \"none\"", "limit Bo \"1.00\"", "limit Bo None", "limit Bo 1.00 2.00"
+      ]
+
+wantsTheExactForm :: Property
+wantsTheExactForm =
+  refused ["stock now", "Stock", "order", "order Ana Paz", "orders open", "orders placed draft", "add 1 A", "show", "sell", "\t", "stock\t"]
+
+leavesOutBlanksAndComments :: Property
+leavesOutBlanksAndComments = map isNothingToDo ["", "   ", "#", "  # stock", "stock #", "\t"] === [True, True, True, True, False, False]
+
+refused :: [String] -> Property
+refused ls = [l | l <- ls, readCommand l /= Nothing] === []

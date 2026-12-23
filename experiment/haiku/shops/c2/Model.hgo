@@ -1,0 +1,40 @@
+-- The words of the shop: what a SKU, a name, an amount, a warehouse and an order are, and the states of an order.
+module Model (Sku, Name, Code, Cents, Percent, OrderNo, Warehouse, Qty, Sale (..), mainWarehouse, OrderState (..), allStates, stateName) where
+
+-- A SKU such as APPLE; a name as written, without quotes; a discount code, written as a SKU is; an amount in cents;
+-- a percent, from 0 to 100; the number of an order; a warehouse, written as a SKU is, such as MAIN.
+type Sku = String
+type Name = String
+type Code = String
+type Cents = Integer
+type Percent = Integer
+type OrderNo = Integer
+type Warehouse = String
+
+-- A quantity, in thousandths of a unit: 3 is 3000, and 2.5 kg is 2500. A product sold by the unit has whole ones only.
+type Qty = Integer
+
+-- What a product is sold by: a unit, or a kilo.
+data Sale = ByUnit | ByKilo
+  deriving (Eq, Show)
+
+-- The warehouse there is from the start.
+mainWarehouse :: Warehouse
+mainWarehouse = "MAIN"
+
+-- Waiting: placed, but not all of it is in stock yet, so nothing is reserved. Sending: some of an order has left and
+-- some has not.
+data OrderState = Draft | Placed | Waiting | Sending | Shipped | Cancelled
+  deriving (Eq, Show)
+
+allStates :: [OrderState]
+allStates = [Draft, Placed, Waiting, Sending, Shipped, Cancelled]
+
+stateName :: OrderState -> String
+stateName = \case
+  Draft -> "draft"
+  Placed -> "placed"
+  Waiting -> "waiting"
+  Sending -> "sending"
+  Shipped -> "shipped"
+  Cancelled -> "cancelled"

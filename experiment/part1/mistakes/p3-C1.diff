@@ -1,0 +1,22 @@
+diff -ru right/p3/internal/batch/batch.go p3-C1/internal/batch/batch.go
+--- right/p3/internal/batch/batch.go	2026-12-22 13:50:39.035850871 -0300
++++ p3-C1/internal/batch/batch.go	2026-12-22 14:04:04.913362072 -0300
+@@ -69,15 +69,11 @@
+ 	return results, errs.sorted()
+ }
+ 
+-// runFile reads the whole file before it runs anything: one that cannot be read
+-// to its end counts for nothing.
++// runFile reads the whole file before it runs anything.
+ func runFile(name string, errs *tally) result {
+-	text, err := os.ReadFile(name)
+-	if err != nil {
+-		return result{unreadable: true}
+-	}
++	text, _ := os.ReadFile(name)
+ 	var r result
+-	err = script.Run(bytes.NewReader(text), func(_ []string, err error) error {
++	err := script.Run(bytes.NewReader(text), func(_ []string, err error) error {
+ 		r.commands++
+ 		if err != nil {
+ 			r.errors++

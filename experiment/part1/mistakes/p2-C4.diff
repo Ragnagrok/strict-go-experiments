@@ -1,0 +1,44 @@
+diff -ru right/p2/internal/script/command.go p2-C4/internal/script/command.go
+--- right/p2/internal/script/command.go	2026-12-22 13:52:12.451170924 -0300
++++ p2-C4/internal/script/command.go	2026-12-22 14:04:25.402377677 -0300
+@@ -7,7 +7,7 @@
+ 
+ // command is a line that was understood.
+ type command interface {
+-	// run does it, and gives the lines that it answers. If it gives an error, it changed nothing.
++	// run does it, and gives the lines that it answers.
+ 	run(s *shop.Shop) ([]string, error)
+ }
+ 
+diff -ru right/p2/internal/shop/catalog.go p2-C4/internal/shop/catalog.go
+--- right/p2/internal/shop/catalog.go	2026-12-22 13:51:04.675109659 -0300
++++ p2-C4/internal/shop/catalog.go	2026-12-22 14:04:25.402346048 -0300
+@@ -36,13 +36,14 @@
+ 
+ // SetCode makes a code, or changes the one there is.
+ func (s *Shop) SetCode(code Code) error {
++	var missing error
+ 	for _, sku := range code.SKUs {
+-		if _, err := s.product(sku); err != nil {
+-			return err
++		if _, err := s.product(sku); err != nil && missing == nil {
++			missing = err
+ 		}
+ 	}
+ 	s.codes[code.Name] = code
+-	return nil
++	return missing
+ }
+ 
+ // AddWarehouse makes a warehouse.
+diff -ru right/p2/internal/shop/shop.go p2-C4/internal/shop/shop.go
+--- right/p2/internal/shop/shop.go	2026-12-22 13:50:54.635444251 -0300
++++ p2-C4/internal/shop/shop.go	2026-12-22 14:04:25.402360871 -0300
+@@ -1,7 +1,5 @@
+ // Package shop has the rules of the shop: its products, its warehouses, the orders of its customers and what they owe.
+ // It knows nothing of how the commands are written, nor of how their answers are.
+-//
+-// A method that gives an error has changed nothing.
+ package shop
+ 
+ // Shop is all that a shop has.

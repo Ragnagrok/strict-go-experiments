@@ -1,0 +1,17 @@
+diff -ru right/p1/Perform.hgo p1-B4/Perform.hgo
+--- right/p1/Perform.hgo	2026-12-22 13:50:57.371265806 -0300
++++ p1-B4/Perform.hgo	2026-12-22 14:05:19.581220295 -0300
+@@ -144,10 +144,10 @@
+   Open basket -> Right basket
+   _ -> Left (wrongStage n order)
+ 
+--- An order with something that has not left.
++-- An order that is placed.
+ toSend :: OrderId -> Order -> Either Problem (Bill, Dispatch)
+-toSend n order = case order.phase of
+-  Active bill dispatch | not (null dispatch.pending) -> Right (bill, dispatch)
++toSend n order = case (stage order, order.phase) of
++  (Placed, Active bill dispatch) -> Right (bill, dispatch)
+   _ -> Left (wrongStage n order)
+ 
+ -- An order with something that has left.

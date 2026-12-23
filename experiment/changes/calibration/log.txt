@@ -1,0 +1,12 @@
+a01 | {"change": 1, "ok": 127, "of": 127} | 15 turns, 115487 tokens of context at the end, 14960 written, cost 328547 | check-ok | docs-same | 122 lines changed | haiku-5-5
+a02 | {"change": 2, "ok": 126, "of": 126} | 16 turns, 106255 tokens of context at the end, 23515 written, cost 368062 | check-ok | docs-same | 177 lines changed | haiku-5-5
+a03 | {"change": 3, "ok": 126, "of": 126} | 18 turns, 107986 tokens of context at the end, 24327 written, cost 389195 | check-ok | docs-same | 105 lines changed | haiku-5-5
+a04 | {"change": 4, "ok": 128, "of": 128} | 13 turns, 122541 tokens of context at the end, 24097 written, cost 364213 | check-ok | docs-same | 137 lines changed | haiku-5-5
+a05 | {"change": 5, "ok": 128, "of": 128} | 17 turns, 113042 tokens of context at the end, 28543 written, cost 411682 | check-ok | docs-same | 234 lines changed | haiku-5-5
+a06 | {"change": 6, "ok": 128, "of": 128} | 19 turns, 150074 tokens of context at the end, 49950 written, cost 598904 | check-ok | docs-same | 309 lines changed | haiku-5-5
+a07 | {"change": 7, "ok": 138, "of": 138} | 14 turns, 112006 tokens of context at the end, 30264 written, cost 396761 | check-ok | docs-same | 237 lines changed | haiku-5-5
+a08 | {"change": 8, "ok": 137, "of": 137} | 11 turns, 92897 tokens of context at the end, 16656 written, cost 270681 | check-ok | docs-same | 86 lines changed | haiku-5-5
+a09 | {"change": 9, "ok": 127, "of": 127} | 17 turns, 123363 tokens of context at the end, 22589 written, cost 392665 | check-ok | docs-same | 154 lines changed | haiku-5-5
+a10 | {"change": 10, "ok": 127, "of": 127} | 18 turns, 123989 tokens of context at the end, 37055 written, cost 492134 | check-ok | docs-same | 253 lines changed | haiku-5-5
+a11 | {"change": 11, "ok": 128, "of": 128} | 16 turns, 101883 tokens of context at the end, 19315 written, cost 338974 | check-ok | docs-same | 120 lines changed | haiku-5-5
+a12 | {"change": 12, "ok": 126, "of": 126} | 13 turns, 112772 tokens of context at the end, 15073 written, cost 315865 | check-ok | docs-same | 225 lines changed | haiku-5-5

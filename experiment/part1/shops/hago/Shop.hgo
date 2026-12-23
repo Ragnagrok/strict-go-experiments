@@ -1,0 +1,67 @@
+-- The state of a shop, and what follows from it.
+module Shop (Shop (..), Product (..), Account (..), empty, billOf, owes) where
+
+import Amounts
+import Billing
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Names
+import Order
+import Stock
+
+data Shop = Shop
+  { products :: Map Sku Product
+  , warehouses :: [Warehouse] -- in the order in which they were made
+  , codes :: Map CodeName Code
+  , orders :: Map OrderId Order
+  , queue :: [OrderId] -- those that wait, from the first that began to
+  , accounts :: Map Customer Account
+  }
+  deriving (Eq, Show)
+
+data Product = Product
+  { name :: String
+  , price :: Money
+  , rate :: Percent
+  , measure :: Measure
+  , bulk :: Map Quantity Money -- the price from each quantity on
+  , shelves :: Shelves
+  }
+  deriving (Eq, Show)
+
+-- Of who has an order.
+data Account = Account {orders :: [OrderId], paid :: Money, limit :: Maybe Money}
+  deriving (Eq, Show)
+
+empty :: Shop
+empty = Shop
+  { products = Map.empty
+  , warehouses = [mainWarehouse]
+  , codes = Map.empty
+  , orders = Map.empty
+  , queue = []
+  , accounts = Map.empty
+  }
+
+-- The bill that an order has, or that it would have today if it is open.
+billOf :: Shop -> Order -> Bill
+billOf shop order = case order.phase of
+  Open basket -> priced shop basket
+  Queued bill -> bill
+  Active bill _ -> bill
+  Dropped bill -> bill
+
+priced :: Shop -> Basket -> Bill
+priced shop basket =
+  charge
+    (basket.code >>= \code -> Map.lookup code shop.codes)
+    [itemOf sku quantity p | (sku, quantity) <- basket.wanted, Just p <- [Map.lookup sku shop.products]]
+
+itemOf :: Sku -> Quantity -> Product -> Item
+itemOf sku quantity p = Item {sku, name = p.name, measure = p.measure, quantity, price, rate = p.rate}
+  where
+    price = maybe p.price snd (Map.lookupLE quantity p.bulk)
+
+-- Less than nothing is what the shop owes them.
+owes :: Shop -> Account -> Money
+owes shop account = sum [charged order | n <- account.orders, Just order <- [Map.lookup n shop.orders]] - account.paid

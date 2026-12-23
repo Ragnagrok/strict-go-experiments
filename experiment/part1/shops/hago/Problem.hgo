@@ -1,0 +1,48 @@
+-- Why a command cannot be done.
+module Problem (Problem (..), say) where
+
+import Amounts
+import Names
+import Order (Stage, stageName)
+
+data Problem
+  = BadCommand
+  | NoProduct Sku
+  | NoWarehouse Warehouse
+  | NoOrder OrderId
+  | NoCode CodeName
+  | NoCustomer Customer
+  | WarehouseExists Warehouse
+  | SoldAs Sku Measure
+  | OrderIs OrderId Stage
+  | OrderIsEmpty OrderId
+  | OrderLacks OrderId Sku
+  | OrderHasReturns OrderId
+  | NothingIn OrderId Warehouse
+  | NotEnoughIn Sku Warehouse
+  | NotEnoughSent Sku
+  | OverLimit Customer Money Money -- what they would owe, and the limit
+  deriving (Eq, Show)
+
+say :: Problem -> String
+say = \case
+  BadCommand -> "bad command"
+  NoProduct sku -> "no product " ++ sku.text
+  NoWarehouse warehouse -> "no warehouse " ++ warehouse.text
+  NoOrder n -> "no order " ++ show n
+  NoCode code -> "no code " ++ code.text
+  NoCustomer customer -> "no customer " ++ customer
+  WarehouseExists warehouse -> "warehouse " ++ warehouse.text ++ " exists"
+  SoldAs sku measure -> sku.text ++ " is sold by the " ++ case measure of
+    ByUnit -> "unit"
+    ByKilo -> "kilo"
+  OrderIs n stage -> order n ++ " is " ++ stageName stage
+  OrderIsEmpty n -> order n ++ " is empty"
+  OrderLacks n sku -> order n ++ " has no " ++ sku.text
+  OrderHasReturns n -> order n ++ " has returns"
+  NothingIn n warehouse -> order n ++ " has nothing in " ++ warehouse.text
+  NotEnoughIn sku warehouse -> "not enough " ++ sku.text ++ " in " ++ warehouse.text
+  NotEnoughSent sku -> "not enough " ++ sku.text ++ " was sent"
+  OverLimit customer debt limit -> customer ++ " would owe " ++ writeMoney debt ++ ", over " ++ writeMoney limit
+  where
+    order n = "order " ++ show n

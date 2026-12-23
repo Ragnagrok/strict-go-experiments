@@ -1,0 +1,376 @@
+-- The shop: its products, its orders, its customers, and what each command does to them and answers.
+module Shop (Shop (..), Product (..), Problem (..), empty, perform, run, say) where
+
+import Account
+import Bill
+import Command
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Data.Maybe (mapMaybe)
+import qualified Data.String as S
+import Money
+import Order
+import Quantity
+import Warehouse
+
+-- The prices for many, by the quantity each is from, and what there is in each warehouse.
+data Product = Product {terms :: Terms, bulks :: Map Quantity Money, shelves :: Shelves}
+  deriving (Eq, Show)
+
+-- The products by SKU, the codes and the warehouses by name, and the orders by number, from 1 and with none missing.
+-- The accounts are by the name of the customer, one for each who has an order.
+-- Those waiting are the numbers of the orders in that state, from the one that began to wait first.
+data Shop = Shop
+  { products :: Map String Product
+  , codes :: Map String Code
+  , warehouses :: Map String Warehouse
+  , orders :: Map Int Order
+  , accounts :: Map String Account
+  , waiting :: [Int]
+  }
+  deriving (Eq, Show)
+
+-- What can go wrong is a value, which say writes.
+data Problem
+  = BadCommand
+  | NoProduct String
+  | SoldBy Measure String
+  | NoOrder Int
+  | NoCode String
+  | NoWarehouse String
+  | WarehouseExists String
+  | OrderIs Int State
+  | OrderHasNo Int String
+  | OrderHasNothingIn Int String
+  | OrderEmpty Int
+  | NotEnoughIn String String
+  | NotEnoughSent String
+  | OrderHasReturns Int
+  | NoCustomer String
+  | OverLimit String Money Money
+  deriving (Eq, Show)
+
+empty :: Shop
+empty =
+  Shop
+    { products = Map.empty
+    , codes = Map.empty
+    , warehouses = Map.singleton firstWarehouse.name firstWarehouse
+    , orders = Map.empty
+    , accounts = Map.empty
+    , waiting = []
+    }
+
+-- All the input at once: each line answers with the shop that those before it left.
+run :: String -> String
+run input = procedure
+  var shop = empty
+  var answers = []
+  for line in lines input do
+    let (after, said) = step shop line
+    shop := after
+    answers := reverse said ++ answers
+  unlines (reverse answers)
+
+-- A line that fails leaves the shop as it was.
+step :: Shop -> String -> (Shop, [String])
+step shop line = case readInput line of
+  Blank -> (shop, [])
+  Bad -> failed BadCommand
+  Good command -> either failed id (perform shop command)
+  where
+    failed problem = (shop, ["error: " ++ say problem])
+
+-- The errors of a command are tried in the order of its lines here, which is that of SPEC.md and CHANGES.md.
+perform :: Shop -> Command -> Either Problem (Shop, [String])
+perform shop = \case
+  Command.Product sku terms -> do
+    let old = Map.lookup sku shop.products
+    for_ old (\p -> unless (p.terms.measure == terms.measure) (Left (SoldBy p.terms.measure sku)))
+    let new = maybe (Product {terms, bulks = Map.empty, shelves = Map.empty}) (\p -> p {terms = terms}) old
+    done (shop {products = Map.insert sku new shop.products})
+  NewWarehouse name -> do
+    when (Map.member name shop.warehouses) (Left (WarehouseExists name))
+    let new = Warehouse {number = Map.size shop.warehouses + 1, name}
+    done (shop {warehouses = Map.insert name new shop.warehouses})
+  Receive sku qty name -> do
+    product <- findProduct shop sku
+    to <- findWarehouseOrFirst shop name
+    mustFit sku product.terms qty
+    Right (placeWaiting (changeShelf sku to (arrive qty) shop))
+  Move sku qty source target -> do
+    product <- findProduct shop sku
+    from <- findWarehouse shop source
+    to <- findWarehouse shop target
+    mustFit sku product.terms qty
+    when (maybe 0 free (Map.lookup from product.shelves) < qty) (Left (NotEnoughIn sku source))
+    done (changeShelf sku to (arrive qty) (changeShelf sku from (arrive (-qty)) shop))
+  Bulk sku qty price -> do
+    product <- findProduct shop sku
+    mustFit sku product.terms qty
+    done (changeProduct sku (\p -> p {bulks = Map.insert qty price p.bulks}) shop)
+  NewCode name code -> do
+    mapM_ (findProduct shop) code.skus
+    done (shop {codes = Map.insert name code shop.codes})
+  Stock -> Right (shop, concat [stockLines shop sku p | (sku, p) <- Map.toList shop.products])
+  NewOrder customer -> do
+    let n = Map.size shop.orders + 1
+    let account = fromMaybe newAccount (Map.lookup customer shop.accounts)
+    Right (putAccount customer account {orders = n : account.orders} (putOrder n (newOrder customer) shop), ["order " ++ show n])
+  Add n sku qty -> do
+    order <- findOrder shop n
+    product <- findProduct shop sku
+    mustFit sku product.terms qty
+    mustBe [Draft] n order
+    done (putOrder n order {items = addItem sku qty order.items} shop)
+  Remove n sku -> do
+    order <- findOrder shop n
+    mustBe [Draft] n order
+    unless (any (\i -> i.sku == sku) order.items) (Left (OrderHasNo n sku))
+    done (putOrder n order {items = filter (\i -> i.sku /= sku) order.items} shop)
+  Use n code -> do
+    order <- findOrder shop n
+    mapM_ (findCode shop) code
+    mustBe [Draft] n order
+    done (putOrder n order {code = code} shop)
+  Place n -> do
+    order <- findOrder shop n
+    mustBe [Draft] n order
+    when (null order.items) (Left (OrderEmpty n))
+    let kept = order {bill = Just (billOf shop order)}
+    let (after, said) = case reservationsFor shop order.items of
+          Right reserved -> (placeWith reserved n kept shop, [])
+          Left sku -> ((putOrder n kept {state = Waiting} shop) {waiting = shop.waiting ++ [n]}, ["order " ++ show n ++ " waits for " ++ sku])
+    mustBeInLimit after order.customer
+    Right (after, said)
+  Ship n name -> do
+    order <- findOrder shop n
+    place <- traverse (findWarehouse shop) name
+    mustBe [Placed, Sending] n order
+    let (sent, left) = Map.partitionWithKey (\w _ -> maybe True (== w) place) order.reserved
+    for_ place (\w -> when (Map.null sent) (Left (OrderHasNothingIn n w.name)))
+    let parcels = order.parcels ++ [Parcel {from, items} | (from, items) <- Map.toList sent]
+    let after = order {state = if Map.null left then Shipped else Sending, reserved = left, parcels = parcels}
+    Right (putOrder n after (changeShelves leave sent shop), drop (length order.parcels) (parcelLines shop after))
+  Cancel n -> do
+    order <- findOrder shop n
+    mustBe [Draft, Waiting, Placed, Sending] n order
+    unless (Map.null order.returned) (Left (OrderHasReturns n))
+    let after = if order.state == Sending then onlyWhatLeft shop order else order {state = Cancelled, bill = Just (billOf shop order)}
+    let others = filter (/= n) shop.waiting
+    Right (placeWaiting (putOrder n after {reserved = Map.empty} (changeShelves release order.reserved shop)) {waiting = others})
+  ShowOrder n -> do
+    order <- findOrder shop n
+    Right (shop, orderLines shop n order (billOf shop order))
+  Orders wanted -> Right (shop, [orderLine n o (billOf shop o) | (n, o) <- Map.toList shop.orders, maybe True (== o.state) wanted])
+  Return n sku qty name -> do
+    order <- findOrder shop n
+    to <- findWarehouseOrFirst shop name
+    mustBe [Sending, Shipped] n order
+    charge <- maybe (Left (OrderHasNo n sku)) Right (find (\c -> c.line.sku == sku) (billOf shop order).charges)
+    mustFit sku charge.line.terms qty
+    let before = returnedOf sku order
+    let now = before + qty
+    when (now > sentOf sku order) (Left (NotEnoughSent sku))
+    let (after, placed) = placeWaiting (putOrder n order {returned = Map.insert sku now order.returned} (changeShelf sku to (arrive qty) shop))
+    Right (after, ("refund " ++ showMoney (minus (refund now charge) (refund before charge))) : placed)
+  Pay name amount -> do
+    account <- findAccount shop name
+    done (putAccount name account {paid = plus account.paid amount} shop)
+  Balance name -> do
+    account <- findAccount shop name
+    Right (shop, [showBalance name (owedBy shop account)])
+  Customers -> Right (shop, [showBalance name (owedBy shop account) | (name, account) <- Map.toList shop.accounts])
+  Limit name most -> do
+    account <- findAccount shop name
+    done (putAccount name account {limit = most} shop)
+  where
+    done after = Right (after, [])
+
+-- Finding, and what must hold
+
+findOrder :: Shop -> Int -> Either Problem Order
+findOrder shop n = maybe (Left (NoOrder n)) Right (Map.lookup n shop.orders)
+
+findProduct :: Shop -> String -> Either Problem Product
+findProduct shop sku = maybe (Left (NoProduct sku)) Right (Map.lookup sku shop.products)
+
+findCode :: Shop -> String -> Either Problem Code
+findCode shop name = maybe (Left (NoCode name)) Right (Map.lookup name shop.codes)
+
+findWarehouse :: Shop -> String -> Either Problem Warehouse
+findWarehouse shop name = maybe (Left (NoWarehouse name)) Right (Map.lookup name shop.warehouses)
+
+-- With no name, it is the one that there is from the start.
+findWarehouseOrFirst :: Shop -> Maybe String -> Either Problem Warehouse
+findWarehouseOrFirst shop = maybe (Right firstWarehouse) (findWarehouse shop)
+
+findAccount :: Shop -> String -> Either Problem Account
+findAccount shop name = maybe (Left (NoCustomer name)) Right (Map.lookup name shop.accounts)
+
+mustBe :: [State] -> Int -> Order -> Either Problem ()
+mustBe states n order = unless (order.state `elem` states) (Left (OrderIs n order.state))
+
+-- What is sold by the unit is only of whole ones.
+mustFit :: String -> Terms -> Quantity -> Either Problem ()
+mustFit sku terms qty = unless (fits terms.measure qty) (Left (SoldBy terms.measure sku))
+
+mustBeInLimit :: Shop -> String -> Either Problem ()
+mustBeInLimit shop name = do
+  account <- findAccount shop name
+  for_ account.limit (\most -> do
+    let owed = owedBy shop account
+    when (owed > most) (Left (OverLimit name owed most)))
+
+-- What to reserve in each warehouse for these items, each of another product, or the first of which there is not enough.
+reservationsFor :: Shop -> [Item] -> Either String (Map Warehouse [Item])
+reservationsFor shop items = byWarehouse . concat <$> traverse partsOf items
+  where
+    partsOf item = do
+      let shelves = maybe Map.empty (.shelves) (Map.lookup item.sku shop.products)
+      parts <- maybe (Left item.sku) Right (allocate item.qty shelves)
+      Right [(w, [item {qty = q}]) | (w, q) <- parts]
+    -- From the last, as each goes before those that there are.
+    byWarehouse parts = Map.fromListWith (++) (reverse parts)
+
+-- Changing
+
+-- An order is placed when what it needs is reserved. Its bill is already the one that it keeps.
+placeWith :: Map Warehouse [Item] -> Int -> Order -> Shop -> Shop
+placeWith reserved n order shop = putOrder n order {state = Placed, reserved = reserved} (changeShelves reserve reserved shop)
+
+-- Places the orders that wait and for which there is now enough, from the first, and says which. It goes after all that can
+-- leave more of a product free. What their customers owe does not change, so the limit is not looked at.
+placeWaiting :: Shop -> (Shop, [String])
+placeWaiting shop = procedure
+  var after = shop
+  var still = []
+  var said = []
+  for (n, order) in mapMaybe (\n -> (n,) <$> Map.lookup n shop.orders) shop.waiting do
+    case reservationsFor after order.items of
+      Left _ -> still := n : still
+      Right reserved -> do
+        after := placeWith reserved n order after
+        said := ("order " ++ show n ++ " placed") : said
+  (after {waiting = reverse still}, reverse said)
+
+putOrder :: Int -> Order -> Shop -> Shop
+putOrder n order shop = shop {orders = Map.insert n order shop.orders}
+
+putAccount :: String -> Account -> Shop -> Shop
+putAccount name account shop = shop {accounts = Map.insert name account shop.accounts}
+
+changeProduct :: String -> (Product -> Product) -> Shop -> Shop
+changeProduct sku change shop = shop {products = Map.adjust change sku shop.products}
+
+changeShelf :: String -> Warehouse -> (Shelf -> Shelf) -> Shop -> Shop
+changeShelf sku w change = changeProduct sku (\p -> p {shelves = Map.insert w (change (shelf p)) p.shelves})
+  where
+    shelf p = fromMaybe (Shelf {count = 0, reserved = 0}) (Map.lookup w p.shelves)
+
+-- Changes the shelf of each item in each warehouse, given how many the item has.
+changeShelves :: (Quantity -> Shelf -> Shelf) -> Map Warehouse [Item] -> Shop -> Shop
+changeShelves change items shop =
+  foldl (\s (w, i) -> changeShelf i.sku w (change i.qty) s) shop [(w, i) | (w, is) <- Map.toList items, i <- is]
+
+addItem :: String -> Quantity -> [Item] -> [Item]
+addItem sku qty items
+  | any (\i -> i.sku == sku) items = [if i.sku == sku then i {qty = i.qty + qty} else i | i <- items]
+  | otherwise = items ++ [Item {sku, qty}]
+
+-- An order that will send no more: it has only what its parcels have, at the prices that it had.
+onlyWhatLeft :: Shop -> Order -> Order
+onlyWhatLeft shop order =
+  order {state = Shipped, items = [Item {sku = l.sku, qty = l.qty} | l <- sold], bill = Just (billAgain kept sold)}
+  where
+    kept = billOf shop order
+    sold = [c.line {qty = sent} | c <- kept.charges, let sent = sentOf c.line.sku order, sent > 0]
+
+-- What an order costs
+
+-- The bill that the order kept, or while it is a draft, that of today.
+billOf :: Shop -> Order -> Bill
+billOf shop order = case order.bill of
+  Just kept -> kept
+  Nothing -> bill (order.code >>= \name -> (name,) <$> Map.lookup name shop.codes) (map (lineToday shop) order.items)
+
+-- What came back of each line, and all that was given back for it.
+returnsOf :: Order -> Bill -> [(Item, Money)]
+returnsOf order b = [(Item {sku = c.line.sku, qty}, refund qty c) | c <- b.charges, let qty = returnedOf c.line.sku order, qty > 0]
+
+-- What a customer owes, which is below zero if they paid too much.
+owedBy :: Shop -> Account -> Money
+owedBy shop account = minus (sumOf (map owedFor (mapMaybe (\n -> Map.lookup n shop.orders) account.orders))) account.paid
+  where
+    owedFor order
+      | order.state `elem` [Waiting, Placed, Sending, Shipped] =
+          let b = billOf shop order in minus b.total (sumOf (map snd (returnsOf order b)))
+      | otherwise = zero
+
+lineToday :: Shop -> Item -> Line
+lineToday shop item = case Map.lookup item.sku shop.products of
+  Just p -> Line {sku = item.sku, qty = item.qty, terms = p.terms {price = priceFor item.qty p}}
+  Nothing -> error ("a line of a product that is not there: " ++ item.sku)
+
+-- The price for many of the largest quantity that this one reaches, or that of the product.
+priceFor :: Quantity -> Product -> Money
+priceFor qty p = maybe p.terms.price snd (Map.lookupLE qty p.bulks)
+
+-- Writing
+
+-- As the product is sold, which never changes.
+showQty :: Shop -> String -> Quantity -> String
+showQty shop sku = showQuantity (maybe Unit (.terms.measure) (Map.lookup sku shop.products))
+
+-- That of all the warehouses together, and if there are several, that of each that has any.
+stockLines :: Shop -> String -> Product -> [String]
+stockLines shop sku p = shelfLine measure sku (inAll p.shelves) : (if Map.size shop.warehouses > 1 then each else [])
+  where
+    measure = p.terms.measure
+    each = ["  " ++ shelfLine measure w.name s | (w, s) <- Map.toList p.shelves, s.count > 0]
+
+shelfLine :: Measure -> String -> Shelf -> String
+shelfLine measure name s = name ++ " " ++ showQuantity measure s.count ++ (if s.reserved > 0 then " (" ++ showQuantity measure s.reserved ++ " reserved)" else "")
+
+orderLine :: Int -> Order -> Bill -> String
+orderLine n order b = unwords [show n, order.customer, showState order.state, showMoney b.total]
+
+orderLines :: Shop -> Int -> Order -> Bill -> [String]
+orderLines shop n order b =
+  ["order " ++ show n ++ " " ++ order.customer ++ ": " ++ showState order.state]
+    ++ map (\c -> itemLine c.line) b.charges
+    ++ codeLines
+    ++ (if null codeLines && null taxLines then [] else ["net " ++ showMoney b.net])
+    ++ taxLines
+    ++ ["total " ++ showMoney b.total]
+    ++ parcelLines shop order
+    ++ [unwords ["returned", showQty shop i.sku i.qty, i.sku, showMoney m] | (i, m) <- returnsOf order b]
+  where
+    itemLine l = "  " ++ unwords [showQuantity l.terms.measure l.qty, "x", l.sku, l.terms.name, showMoney l.terms.price, "=", showMoney (cost l)]
+    codeLines = maybe [] (\(name, off) -> ["code " ++ name ++ " -" ++ showMoney off]) b.taken
+    taxLines = ["tax " ++ showPercent rate ++ " " ++ showMoney m | (rate, m) <- b.taxes]
+
+parcelLines :: Shop -> Order -> [String]
+parcelLines shop order =
+  [ "parcel " ++ show i ++ " from " ++ parcel.from.name ++ ": " ++ S.intercalate ", " [showQty shop item.sku item.qty ++ " " ++ item.sku | item <- parcel.items]
+  | (i, parcel) <- zip [1 ..] order.parcels
+  ]
+
+say :: Problem -> String
+say = \case
+  BadCommand -> "bad command"
+  NoProduct sku -> "no product " ++ sku
+  SoldBy measure sku -> sku ++ " is sold by the " ++ showMeasure measure
+  NoCode name -> "no code " ++ name
+  NoWarehouse name -> "no warehouse " ++ name
+  WarehouseExists name -> "warehouse " ++ name ++ " exists"
+  NoOrder n -> "no order " ++ show n
+  OrderIs n state -> "order " ++ show n ++ " is " ++ showState state
+  OrderHasNo n sku -> "order " ++ show n ++ " has no " ++ sku
+  OrderHasNothingIn n name -> "order " ++ show n ++ " has nothing in " ++ name
+  OrderEmpty n -> "order " ++ show n ++ " is empty"
+  NotEnoughIn sku name -> "not enough " ++ sku ++ " in " ++ name
+  NotEnoughSent sku -> "not enough " ++ sku ++ " was sent"
+  OrderHasReturns n -> "order " ++ show n ++ " has returns"
+  NoCustomer name -> "no customer " ++ name
+  OverLimit name owed most -> name ++ " would owe " ++ showMoney owed ++ ", over " ++ showMoney most

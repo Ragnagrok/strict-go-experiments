@@ -1,0 +1,67 @@
+-- Reads commands and writes what they answer.
+module Shop (run) where
+
+import qualified Data.String as S
+import Data.Maybe (fromMaybe)
+import Command
+import Model (mainWarehouse)
+import Money (showAmount)
+import Report
+import Store
+
+-- Each line is a command, or a blank or comment line that is nothing. Each answer is written in its place.
+run :: String -> String
+run input = procedure
+  var st = emptyStore
+  var out = []
+  for line in lines input do
+    if skipped line then continue
+    let (next, said) = perform st line
+    st := next
+    out := reverse said ++ out
+  unlines (reverse out)
+
+-- A line of nothing but spaces, or whose first character that is not a space is '#'.
+skipped :: String -> Bool
+skipped line = case S.uncons (S.dropWhile (== ' ') line) of
+  Nothing -> True
+  Just (c, _) -> c == '#'
+
+-- What the orders that wait are looked at, after a change that frees stock: what they write comes after the command's.
+settled :: (Store, [String]) -> (Store, [String])
+settled (st, said) = let (st', placed) = settle st in (st', said ++ placed)
+
+-- The store after a line, and what the line writes.
+perform :: Store -> String -> (Store, [String])
+perform st line = case readCommand line of
+  Nothing -> (st, ["error: bad command"])
+  Just cmd -> outcome st (execute st cmd)
+
+outcome :: Store -> Either Problem (Store, [String]) -> (Store, [String])
+outcome st = either (\p -> (st, ["error: " ++ sayProblem p])) id
+
+execute :: Store -> Command -> Either Problem (Store, [String])
+execute st cmd = case cmd of
+  Define s n c r kg -> quiet (defineProduct s n c r kg st)
+  Bulk s q c -> quiet (defineBulk s q c st)
+  DefineCode c d scope -> quiet (defineCode c d scope st)
+  Use n mc -> quiet (useCode n mc st)
+  NewWarehouse w -> quiet (newWarehouse w st)
+  Receive s q mw -> settled <$> quiet (receive s q (fromMaybe mainWarehouse mw) st)
+  Move s q from to -> quiet (move s q from to st)
+  Stock -> Right (st, stockLines st)
+  NewOrder c -> let (st', n) = newOrder c st in Right (st', ["order " ++ show n])
+  AddLine n s q -> quiet (addToOrder n s q st)
+  RemoveLine n s -> quiet (removeFromOrder n s st)
+  Place n -> place n st
+  Ship n mw -> (\(st', ps) -> (st', map (parcelLine st') ps)) <$> ship n mw st
+  Cancel n -> settled <$> quiet (cancel n st)
+  ShowOrder n -> (\ls -> (st, ls)) <$> showOrder n st
+  ListOrders f -> Right (st, ordersLines f st)
+  Return n s q mw -> settled <$> ((\(st', refund) -> (st', ["refund " ++ showAmount refund])) <$> returnLine n s q (fromMaybe mainWarehouse mw) st)
+  Pay c a -> quiet (payCustomer c a st)
+  Balance c -> (\ls -> (st, ls)) <$> showBalance c st
+  Customers -> Right (st, customersLines st)
+  Limit c ml -> quiet (setLimit c ml st)
+  where
+    quiet = fmap (\st' -> (st', []))

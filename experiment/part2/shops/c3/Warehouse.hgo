@@ -1,0 +1,57 @@
+-- The warehouses, and what there is of one product in each.
+module Warehouse (Warehouse (..), firstWarehouse, Shelf (..), free, Shelves, inAll, allocate, arrive, reserve, release, leave) where
+
+import Data.List (find)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Quantity (Quantity)
+
+-- They are numbered as they are made, from 1, and so a Map of them is in that order.
+data Warehouse = Warehouse {number :: Int, name :: String}
+  deriving (Eq, Ord, Show)
+
+-- The one that there is from the start.
+firstWarehouse :: Warehouse
+firstWarehouse = Warehouse {number = 1, name = "MAIN"}
+
+-- How much there is, and how much of that the orders reserve.
+data Shelf = Shelf {count :: Quantity, reserved :: Quantity}
+  deriving (Eq, Show)
+
+free :: Shelf -> Quantity
+free s = s.count - s.reserved
+
+-- A warehouse that never had any of the product may be missing.
+type Shelves = Map Warehouse Shelf
+
+inAll :: Shelves -> Shelf
+inAll shelves = Shelf {count = sum (map (.count) every), reserved = sum (map (.reserved) every)}
+  where
+    every = Map.elems shelves
+
+-- Where to reserve this many: all in the first warehouse that has them free, or else what each has, until there is enough.
+-- Nothing if there is not enough in all of them.
+allocate :: Quantity -> Shelves -> Maybe [(Warehouse, Quantity)]
+allocate qty shelves = case find (\(_, n) -> n >= qty) available of
+  Just (w, _) -> Just [(w, qty)]
+  Nothing
+    | sum (map snd available) < qty -> Nothing
+    | otherwise -> Just spread
+  where
+    available = [(w, free s) | (w, s) <- Map.toList shelves, free s > 0]
+    spread = procedure
+      var left = qty
+      var parts = []
+      for (w, n) in available do
+        if left == 0 then break
+        parts := (w, min left n) : parts
+        left := left - min left n
+      reverse parts
+
+-- What can happen to this many of a shelf. That there are enough is looked at before.
+arrive, reserve, release, leave :: Quantity -> Shelf -> Shelf
+arrive n s = s {count = s.count + n}
+reserve n s = s {reserved = s.reserved + n}
+release n s = s {reserved = s.reserved - n}
+-- What leaves was reserved.
+leave n s = Shelf {count = s.count - n, reserved = s.reserved - n}

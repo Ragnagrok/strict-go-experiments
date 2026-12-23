@@ -1,0 +1,36 @@
+module StockTest (prefersOneWarehouse, gathersInOrder, allotsWhatIsFree, whatIsReservedLeaves) where
+
+import Quantity
+import Stock
+import Test.QuickCheck
+
+stockOf :: [(Warehouse, Quantity)] -> Stock
+stockOf = foldl (\stock (warehouse, n) -> arrive warehouse n stock) nowhere
+
+prefersOneWarehouse :: Property
+prefersOneWarehouse = allot ["C", "B", "A"] 4 (stockOf [("A", 9), ("B", 4), ("C", 3)]) === Just [("B", 4)]
+
+-- What is reserved in C does not count, and B has none.
+gathersInOrder :: Property
+gathersInOrder =
+  map (\n -> allot ["C", "B", "A"] n (reserve "C" 1 (stockOf [("A", 4), ("C", 3)]))) [5, 6, 7] === [Just [("C", 2), ("A", 3)], Just [("C", 2), ("A", 4)], Nothing]
+
+-- All that is asked for, never more than a warehouse has, and nothing only when there is not enough.
+allotsWhatIsFree :: Positive Int -> [NonNegative Int] -> Property
+allotsWhatIsFree (Positive wanted) counts = case allot (map fst places) quantity stock of
+  Nothing -> property ((countOf stock).there < quantity)
+  Just parts ->
+    sum (map snd parts) === quantity
+      .&&. property (all (\(warehouse, n) -> n > 0 && n <= free (countAt warehouse stock)) parts)
+      .&&. property (length parts == 1 || all (\(_, n) -> n < quantity) places)
+  where
+    quantity = Quantity wanted
+    places = zip (map (\n -> "W" ++ show n) [1 :: Int ..]) (map (\n -> Quantity n.getNonNegative) counts)
+    stock = stockOf places
+
+whatIsReservedLeaves :: Property
+whatIsReservedLeaves =
+  map countOf [reserve "A" 2 stock, release "A" 2 (reserve "A" 2 stock), leave "A" 2 (reserve "A" 2 stock)]
+    === [Count {there = 7, reserved = 2}, Count {there = 7, reserved = 0}, Count {there = 5, reserved = 0}]
+  where
+    stock = stockOf [("A", 3), ("B", 4)]

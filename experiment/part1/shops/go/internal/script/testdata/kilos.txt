@@ -1,0 +1,59 @@
+product APPLE "Red apple" 1.50 kg
+product PEN "Blue pen" 2.00
+product APPLE "Red apple" 1.50
+> error: APPLE is sold by the kilo
+product PEN "Blue pen" 2.00 0% kg
+> error: PEN is sold by the unit
+warehouse SOUTH
+receive APPLE 7.25
+receive APPLE 2.750 SOUTH
+receive PEN 1.5 X
+> error: no warehouse X
+receive PEN 1.5
+> error: PEN is sold by the unit
+receive PEN 3.0
+bulk PEN 1.5 1.00
+> error: PEN is sold by the unit
+move PEN 1.5 SOUTH MAIN
+> error: PEN is sold by the unit
+order "Ana Paz"
+> order 1
+add 1 APPLE 1.25
+add 1 PEN 2
+add 7 PEN 0.5
+> error: no order 7
+place 1
+add 1 PEN 0.5
+> error: PEN is sold by the unit
+ship 1 SOUTH
+> error: order 1 has nothing in SOUTH
+stock
+> APPLE 10 kg (1.25 kg reserved)
+>   MAIN 7.25 kg (1.25 kg reserved)
+>   SOUTH 2.75 kg
+> PEN 3 (2 reserved)
+>   MAIN 3 (2 reserved)
+ship 1
+> parcel 1 from MAIN: 1.25 kg APPLE, 2 PEN
+return 1 APPLE 0.5
+> refund 0.75
+show 1
+> order 1 Ana Paz: shipped
+>   1.25 kg x APPLE Red apple 1.50 = 1.88
+>   2 x PEN Blue pen 2.00 = 4.00
+> total 5.88
+> parcel 1 from MAIN: 1.25 kg APPLE, 2 PEN
+> returned 0.5 kg APPLE 0.75
+bulk APPLE 2.5 1.00
+order Bo
+> order 2
+add 2 APPLE 2.499
+show 2
+> order 2 Bo: draft
+>   2.499 kg x APPLE Red apple 1.50 = 3.75
+> total 3.75
+add 2 APPLE 0.001
+show 2
+> order 2 Bo: draft
+>   2.5 kg x APPLE Red apple 1.00 = 2.50
+> total 2.50

@@ -1,0 +1,22 @@
+-- What a customer has paid and may owe, and how what they owe is said.
+module Account (Account (..), opened, passes, standing) where
+
+import Money (showAmount)
+
+-- With no limit, they may owe anything.
+data Account = Account {paid :: Int, limit :: Maybe Int}
+  deriving (Eq, Show)
+
+opened :: Account
+opened = Account {paid = 0, limit = Nothing}
+
+-- The limit that owing this much would pass, if it would.
+passes :: Int -> Account -> Maybe Int
+passes owed account = account.limit >>= \most -> if owed > most then Just most else Nothing
+
+-- What is owed is negative when the customer paid too much.
+standing :: String -> Int -> String
+standing customer owed
+  | owed > 0 = customer ++ " owes " ++ showAmount owed
+  | owed < 0 = customer ++ " is owed " ++ showAmount (negate owed)
+  | otherwise = customer ++ " owes nothing"

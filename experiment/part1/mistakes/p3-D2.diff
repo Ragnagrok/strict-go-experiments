@@ -1,0 +1,38 @@
+diff -ru right/p3/internal/shop/bill.go p3-D2/internal/shop/bill.go
+--- right/p3/internal/shop/bill.go	2026-12-22 13:50:39.025850837 -0300
++++ p3-D2/internal/shop/bill.go	2026-12-22 14:04:04.913531810 -0300
+@@ -8,15 +8,19 @@
+ // Discount is what a code takes from the lines that it is for: a [Percent] of
+ // each, or an amount of [Money] from all of them.
+ type Discount interface {
+-	// from is what it takes from a line with that cost, when it has already
+-	// taken something from those before.
+-	from(cost, taken Money) Money
++	// take is what it takes from a line with that cost, and the discount that
++	// is left for the next.
++	take(cost Money) (Money, Discount)
+ }
+ 
+-func (p Percent) from(cost, _ Money) Money   { return p.of(cost) }
+-func (m Money) from(cost, taken Money) Money { return min(cost, m-taken) }
++func (p Percent) take(cost Money) (Money, Discount) { return p.of(cost), p }
+ 
+-// code never changes: giving a code again makes another one.
++func (m Money) take(cost Money) (Money, Discount) {
++	taken := min(cost, m)
++	return taken, m - taken
++}
++
++// code is a discount, and what it is for.
+ type code struct {
+ 	name     CodeName
+ 	discount Discount
+@@ -116,7 +120,7 @@
+ 		cost := l.qty.cost(offer.price)
+ 		var discount Money
+ 		if t.code != nil && t.code.isFor(sku) {
+-			discount = t.code.discount.from(cost, b.Discount)
++			discount, t.code.discount = t.code.discount.take(cost)
+ 		}
+ 		net := cost - discount
+ 		tax := offer.tax.of(net)

@@ -1,0 +1,33 @@
+diff -ru right/p2/internal/script/parse.go p2-C2/internal/script/parse.go
+--- right/p2/internal/script/parse.go	2026-12-22 13:52:12.449170917 -0300
++++ p2-C2/internal/script/parse.go	2026-12-22 14:04:25.402278852 -0300
+@@ -3,6 +3,7 @@
+ import (
+ 	"errors"
+ 
++	"shop/internal/amount"
+ 	"shop/internal/shop"
+ )
+ 
+@@ -46,7 +47,7 @@
+ 	case "order":
+ 		return newOrder{customer: a.name()}, nil
+ 	case "add":
+-		return add{order: a.order(), sku: a.sku(), quantity: a.quantity()}, nil
++		return parseAdd(a), nil
+ 	case "remove":
+ 		return remove{order: a.order(), sku: a.sku()}, nil
+ 	case "use":
+@@ -78,6 +79,12 @@
+ 	}
+ }
+ 
++func parseAdd(a *arguments) command {
++	order, sku := a.order(), a.sku()
++	quantity, _ := amount.ParseQuantity(a.bare())
++	return add{order: order, sku: sku, quantity: quantity}
++}
++
+ func parseCodeOrNone(a *arguments) shop.CodeName {
+ 	if a.take("none") {
+ 		return shop.NoCode

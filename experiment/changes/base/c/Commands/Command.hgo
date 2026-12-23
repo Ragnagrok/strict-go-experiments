@@ -1,0 +1,110 @@
+-- The commands, and how a line is read into one. Those that change the shop, which the journal keeps, are of another type than
+-- those that only ask, which cannot change it.
+module Commands.Command (Command (..), Change (..), Question (..), Report (..), readCommand, readQuestion) where
+
+import Commands.Words
+import Shop.Amounts
+import Shop.Billing (Discount)
+import Shop.Names
+import Shop.Order (Stage)
+import Shop.Purchase (Progress)
+
+data Command = Change Change | Ask Question
+  deriving (Eq, Show)
+
+data Change
+  = SetProduct Sku String Money Percent Measure
+  | SetBulk Sku Quantity Money
+  | SetCode CodeName Discount [Sku]
+  | SetListPrice ListName Sku Money
+  | AssignList Customer (Maybe ListName)
+  | AddWarehouse Warehouse
+  | Receive Sku Quantity Warehouse
+  | Move Sku Quantity Warehouse Warehouse
+  | SetMinimum Sku (Maybe Quantity)
+  | NewOrder Customer
+  | AddLine OrderId Sku Quantity
+  | RemoveLine OrderId Sku
+  | UseCode OrderId (Maybe CodeName)
+  | Place OrderId
+  | Ship OrderId (Maybe Warehouse) -- Nothing is from all of them
+  | Cancel OrderId
+  | Return OrderId Sku Quantity Warehouse
+  | Pay Customer Money
+  | SetLimit Customer (Maybe Money)
+  | AddSupplier Supplier
+  | Buy Supplier Sku Quantity Money Warehouse
+  | Arrive PurchaseId (Maybe Quantity) -- Nothing is all that has not yet
+  | Drop PurchaseId
+  deriving (Eq, Show)
+
+data Question
+  = ShowStock
+  | ShowHistory Sku
+  | ShowOrder OrderId
+  | ListOrders (Maybe Stage) -- Nothing is all of them
+  | ShowBalance Customer
+  | ListCustomers
+  | ListPurchases (Maybe Progress)
+  | ShowReport Report
+  deriving (Eq, Show)
+
+data Report = Sales | Margin | Value | Taxes | Short | Customers
+  deriving (Eq, Show, Enum, Bounded)
+
+-- Nothing for a line that is not of the form of a command.
+readCommand :: String -> Maybe Command
+readCommand line = wordsOf line >>= \ws -> Change <$> readChange ws <|> Ask <$> readQuestion ws
+
+readChange :: [Word] -> Maybe Change
+readChange = \case
+  Plain "product" : s : n : p : options -> do
+    (rate, measure) <- productOptions options
+    SetProduct <$> sku s <*> name n <*> price p <*> pure rate <*> pure measure
+  [Plain "bulk", s, q, p] -> SetBulk <$> sku s <*> quantity q <*> price p
+  Plain "code" : c : d : skus -> SetCode <$> codeName c <*> discount d <*> traverse sku skus
+  [Plain "list", l, s, p] -> SetListPrice <$> listName l <*> sku s <*> price p
+  [Plain "assign", c, l] -> AssignList <$> customer c <*> orNone listName l
+  [Plain "warehouse", w] -> AddWarehouse <$> warehouse w
+  Plain "receive" : s : q : w -> Receive <$> sku s <*> quantity q <*> warehouseOrMain w
+  [Plain "move", s, q, from, to] -> Move <$> sku s <*> quantity q <*> warehouse from <*> warehouse to
+  [Plain "minimum", s, q] -> SetMinimum <$> sku s <*> orNone quantity q
+  [Plain "order", c] -> NewOrder <$> customer c
+  [Plain "add", o, s, q] -> AddLine <$> orderId o <*> sku s <*> quantity q
+  [Plain "remove", o, s] -> RemoveLine <$> orderId o <*> sku s
+  [Plain "use", o, c] -> UseCode <$> orderId o <*> orNone codeName c
+  [Plain "place", o] -> Place <$> orderId o
+  Plain "ship" : o : w -> Ship <$> orderId o <*> optional warehouse w
+  [Plain "cancel", o] -> Cancel <$> orderId o
+  Plain "return" : o : s : q : w -> Return <$> orderId o <*> sku s <*> quantity q <*> warehouseOrMain w
+  [Plain "pay", c, m] -> Pay <$> customer c <*> price m
+  [Plain "limit", c, m] -> SetLimit <$> customer c <*> orNone amount m
+  [Plain "supplier", s] -> AddSupplier <$> supplier s
+  Plain "buy" : from : s : q : c : w -> Buy <$> supplier from <*> sku s <*> quantity q <*> price c <*> warehouseOrMain w
+  Plain "arrive" : n : q -> Arrive <$> purchaseId n <*> optional quantity q
+  [Plain "drop", n] -> Drop <$> purchaseId n
+  _ -> Nothing
+
+readQuestion :: [Word] -> Maybe Question
+readQuestion = \case
+  [Plain "stock"] -> Just ShowStock
+  [Plain "history", s] -> ShowHistory <$> sku s
+  [Plain "show", o] -> ShowOrder <$> orderId o
+  Plain "orders" : s -> ListOrders <$> optional state s
+  [Plain "balance", c] -> ShowBalance <$> customer c
+  [Plain "customers"] -> Just ListCustomers
+  Plain "purchases" : s -> ListPurchases <$> optional state s
+  [Plain "report", r] -> ShowReport <$> state r
+  _ -> Nothing
+
+warehouseOrMain :: [Word] -> Maybe Warehouse
+warehouseOrMain ws = fromMaybe mainWarehouse <$> optional warehouse ws
+
+-- The tax and the kg that may follow a price.
+productOptions :: [Word] -> Maybe (Percent, Measure)
+productOptions = \case
+  [] -> Just (Percent 0, ByUnit)
+  [Plain "kg"] -> Just (Percent 0, ByKilo)
+  [tax] -> (, ByUnit) <$> percent tax
+  [tax, Plain "kg"] -> (, ByKilo) <$> percent tax
+  _ -> Nothing

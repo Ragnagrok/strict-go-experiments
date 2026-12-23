@@ -1,0 +1,87 @@
+product APPLE Apple 1.00 10%
+product PEN Pen 1.00
+receive APPLE 10
+receive PEN 10
+customers
+balance Ana
+> error: no customer Ana
+pay Ana 1.00
+> error: no customer Ana
+limit Ana none
+> error: no customer Ana
+order Zed
+> order 1
+order "Ana Paz"
+> order 2
+balance "Ana Paz"
+> Ana Paz owes nothing
+code THIRD 0.10 APPLE
+add 2 APPLE 3
+use 2 THIRD
+# 3.00 less 0.10, and 0.29 of tax.
+limit "Ana Paz" 3.18
+place 2
+> error: Ana Paz would owe 3.19, over 3.18
+orders
+> 1 Zed draft 0.00
+> 2 Ana Paz draft 3.19
+limit "Ana Paz" 3.19
+place 2
+return 2 APPLE 1
+> error: order 2 is placed
+ship 2
+> parcel 1 from MAIN: 3 APPLE
+return 7 APPLE 1 X
+> error: no order 7
+return 2 APPLE 1 X
+> error: no warehouse X
+return 2 PEN 0.5
+> error: order 2 has no PEN
+return 2 APPLE 0.5
+> error: APPLE is sold by the unit
+return 2 APPLE 4
+> error: not enough APPLE was sent
+# 1.063, 2.127 and 3.19: what is given back is the difference.
+return 2 APPLE 1
+> refund 1.06
+return 2 APPLE 1
+> refund 1.07
+return 2 APPLE 2
+> error: not enough APPLE was sent
+balance "Ana Paz"
+> Ana Paz owes 1.06
+return 2 APPLE 1
+> refund 1.06
+show 2
+> order 2 Ana Paz: shipped
+>   3 x APPLE Apple 1.00 = 3.00
+> code THIRD -0.10
+> net 2.90
+> tax 10% 0.29
+> total 3.19
+> parcel 1 from MAIN: 3 APPLE
+> returned 3 APPLE 3.19
+stock
+> APPLE 10
+> PEN 10
+pay "Ana Paz" 2.00
+customers
+> Ana Paz is owed 2.00
+> Zed owes nothing
+# An order with returns cannot be cancelled.
+warehouse SOUTH
+receive PEN 5 SOUTH
+add 1 PEN 12
+place 1
+ship 1 SOUTH
+> parcel 1 from SOUTH: 2 PEN
+return 1 PEN 1 SOUTH
+> refund 1.00
+cancel 1
+> error: order 1 has returns
+ship 1
+> parcel 2 from MAIN: 10 PEN
+cancel 1
+> error: order 1 is shipped
+balance Zed
+> Zed owes 11.00

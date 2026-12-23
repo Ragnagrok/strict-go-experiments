@@ -1,0 +1,19 @@
+-- What things are called: a type for each kind of name, so that one cannot be given for another.
+module Names (Sku (..), Warehouse (..), CodeName (..), OrderId, Customer, mainWarehouse) where
+
+newtype Sku = Sku {text :: String}
+  deriving (Eq, Ord, Show)
+
+newtype Warehouse = Warehouse {text :: String}
+  deriving (Eq, Ord, Show)
+
+newtype CodeName = CodeName {text :: String}
+  deriving (Eq, Ord, Show)
+
+type OrderId = Int
+
+type Customer = String
+
+-- The one there is from the start, and where goods go when nothing else is said.
+mainWarehouse :: Warehouse
+mainWarehouse = Warehouse "MAIN"

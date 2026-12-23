@@ -1,0 +1,12 @@
+diff -ru right/p1/Order.hgo p1-B1/Order.hgo
+--- right/p1/Order.hgo	2026-12-22 13:50:50.023888517 -0300
++++ p1-B1/Order.hgo	2026-12-22 14:05:19.581115741 -0300
+@@ -85,7 +85,5 @@
+ -- What the customer has to pay for an order, less what was given back.
+ charged :: Order -> Money
+ charged order = case order.phase of
+-  Open _ -> 0
+-  Queued bill -> total bill
+   Active bill dispatch -> total bill - sum (map (.refunded) (Map.elems dispatch.returns))
+-  Dropped _ -> 0
++  _ -> 0

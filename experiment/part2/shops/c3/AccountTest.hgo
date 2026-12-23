@@ -1,0 +1,10 @@
+module AccountTest (writesWhoOwes) where
+
+import Account
+import Money
+import Test.QuickCheck
+
+writesWhoOwes :: Property
+writesWhoOwes =
+  [showBalance "Ana Paz" <$> owed | owed <- [readMoney "12.30", Just zero, minus zero <$> readMoney "2.00", minus zero <$> readMoney "0.05"]]
+    === map Just ["Ana Paz owes 12.30", "Ana Paz owes nothing", "Ana Paz is owed 2.00", "Ana Paz is owed 0.05"]

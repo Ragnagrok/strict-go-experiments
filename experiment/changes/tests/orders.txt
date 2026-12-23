@@ -1,0 +1,20 @@
+product PEN "Blue pen" 2.00
+product INK Ink 5.00
+receive PEN 5
+order Ana
+add 1 PEN 2
+add 1 INK 1
+remove 1 INK
+remove 1 INK
+place 1
+add 1 PEN 1
+show 1
+orders
+ship 1
+return 1 PEN 1
+show 1
+order Bo
+place 2
+cancel 2
+orders cancelled
+place 9

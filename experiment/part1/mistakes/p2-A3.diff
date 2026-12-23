@@ -1,0 +1,73 @@
+diff -ru right/p2/internal/shop/catalog.go p2-A3/internal/shop/catalog.go
+--- right/p2/internal/shop/catalog.go	2026-12-22 13:51:04.675109659 -0300
++++ p2-A3/internal/shop/catalog.go	2026-12-22 14:04:25.402101141 -0300
+@@ -85,7 +85,7 @@
+ 	if err := p.accepts(q); err != nil {
+ 		return err
+ 	}
+-	if s.inventory.free(place{sku: sku, warehouse: from}) < q {
++	if s.inventory.holdings[place{sku: sku, warehouse: from}].free() < q {
+ 		return errNotEnoughIn(sku, from)
+ 	}
+ 	s.inventory.change(place{sku: sku, warehouse: from}, -q, 0)
+@@ -120,11 +120,14 @@
+ func (s *Shop) stockOf(p *product) StockLevel {
+ 	level := StockLevel{SKU: p.SKU, Measure: p.Measure, All: Holding{Count: 0, Reserved: 0}, Places: nil}
+ 	for _, w := range s.inventory.warehouses {
+-		h := s.inventory.holdings[place{sku: p.SKU, warehouse: w}]
++		h, ok := s.inventory.holdings[place{sku: p.SKU, warehouse: w}]
++		if !ok {
++			continue
++		}
+ 		level.All.Count += h.Count
+ 		level.All.Reserved += h.Reserved
+ 		if h.Count > 0 && len(s.inventory.warehouses) > 1 {
+-			level.Places = append(level.Places, PlaceLevel{Warehouse: w, Holding: h})
++			level.Places = append(level.Places, PlaceLevel{Warehouse: w, Holding: *h})
+ 		}
+ 	}
+ 	return level
+diff -ru right/p2/internal/shop/inventory.go p2-A3/internal/shop/inventory.go
+--- right/p2/internal/shop/inventory.go	2026-12-22 13:50:54.610904233 -0300
++++ p2-A3/internal/shop/inventory.go	2026-12-22 14:04:25.402079654 -0300
+@@ -36,12 +36,12 @@
+ 
+ // inventory is what there is of each product in each warehouse.
+ type inventory struct {
+-	warehouses []Warehouse // in the order in which they were made
+-	holdings   map[place]Holding
++	warehouses []Warehouse        // in the order in which they were made
++	holdings   map[place]*Holding // of the places at which some has arrived
+ }
+ 
+ func newInventory() *inventory {
+-	return &inventory{warehouses: []Warehouse{Main}, holdings: map[place]Holding{}}
++	return &inventory{warehouses: []Warehouse{Main}, holdings: map[place]*Holding{}}
+ }
+ 
+ func (inv *inventory) has(w Warehouse) bool {
+@@ -50,12 +50,21 @@
+ 
+ // change adds to what there is, and to what is reserved, in a place.
+ func (inv *inventory) change(at place, count, reserved amount.Quantity) {
+-	h := inv.holdings[at]
+-	inv.holdings[at] = Holding{Count: h.Count + count, Reserved: h.Reserved + reserved}
++	h, ok := inv.holdings[at]
++	if !ok {
++		h = &Holding{Count: 0, Reserved: 0}
++		inv.holdings[at] = h
++	}
++	h.Count += count
++	h.Reserved += reserved
+ }
+ 
+ func (inv *inventory) free(at place) amount.Quantity {
+-	return inv.holdings[at].free()
++	h, ok := inv.holdings[at]
++	if !ok {
++		return 0
++	}
++	return h.free()
+ }
+ 
+ // find looks for this many that are free: all in the first warehouse that has them, or else what each has, in order,

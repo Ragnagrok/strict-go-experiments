@@ -1,0 +1,60 @@
+-- How many there are of something, or how much, kept in thousandths, and the measure that a product is sold by.
+module Quantity (Quantity, readQuantity, Measure (..), fits, showQuantity, showMeasure, costOf, shareOf) where
+
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Digits (isWhole)
+import Money
+import Text.Read (readMaybe)
+
+newtype Quantity = Thousandths Int
+  deriving (Eq, Ord, Show)
+
+-- A literal is of whole ones: 2 is two units, or two kilos.
+instance Num Quantity where
+  Thousandths a + Thousandths b = Thousandths (a + b)
+  Thousandths a - Thousandths b = Thousandths (a - b)
+  Thousandths a * Thousandths b = Thousandths (div (a * b) 1000)
+  fromInt n = Thousandths (n * 1000)
+
+data Measure = Unit | Kilo
+  deriving (Eq, Show)
+
+-- One to six digits, with no 0 at the start unless it is the only one, and then, if it has them, a point and one to three
+-- digits. It is above 0.
+readQuantity :: String -> Maybe Quantity
+readQuantity s = case S.splitOn "." s of
+  [whole] -> thousandths whole ""
+  [whole, decimals] | S.length decimals >= 1, S.length decimals <= 3, S.all isDigit decimals -> thousandths whole decimals
+  _ -> Nothing
+  where
+    thousandths whole decimals
+      | isWhole 6 whole = readMaybe (whole ++ S.justifyLeft 3 '0' decimals) >>= \n -> if n > 0 then Just (Thousandths n) else Nothing
+      | otherwise = Nothing
+
+-- What is sold by the unit is not cut.
+fits :: Measure -> Quantity -> Bool
+fits Unit (Thousandths n) = mod n 1000 == 0
+fits Kilo _ = True
+
+-- With no decimals that say nothing: 2.5 kg, 3 kg, and 3 if it is by the unit.
+showQuantity :: Measure -> Quantity -> String
+showQuantity measure (Thousandths n) = show (div n 1000) ++ (if S.null decimals then "" else "." ++ decimals) ++ suffix
+  where
+    decimals = S.dropWhileEnd (== '0') (S.justifyRight 3 '0' (show (mod n 1000)))
+    suffix = case measure of
+      Unit -> ""
+      Kilo -> " kg"
+
+showMeasure :: Measure -> String
+showMeasure = \case
+  Unit -> "unit"
+  Kilo -> "kilo"
+
+-- What this costs, given the price of one, rounded to the cent, with a half up.
+costOf :: Quantity -> Money -> Money
+costOf qty = shareOf qty 1
+
+-- What some of so many cost, given what all of them do, rounded to the cent, with a half up.
+shareOf :: Quantity -> Quantity -> Money -> Money
+shareOf (Thousandths some) (Thousandths many) = share some many

@@ -1,0 +1,154 @@
+-- A line of the input, read into a command.
+module Command (Command (..), isNothing, readCommand) where
+
+import Bill
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Money
+import Quantity
+import Shop (Customer, Status (..), Terms (..), mainWarehouse)
+import Stock (Warehouse)
+import Text.Read (readMaybe)
+
+data Command
+  = SetProduct Sku Terms
+  | NewWarehouse Warehouse
+  | Receive Sku Quantity Warehouse
+  | Move Sku Quantity Warehouse Warehouse
+  | SetBulk Sku Quantity Money
+  | SetCode CodeName Code
+  | ShowStock
+  | NewOrder Customer
+  | Add Int Sku Quantity
+  | Remove Int Sku
+  | Use Int (Maybe CodeName)
+  | Place Int
+  | Ship Int (Maybe Warehouse)
+  | Cancel Int
+  | Return Int Sku Quantity Warehouse
+  | ShowOrder Int
+  | ListOrders (Maybe Status)
+  | Pay Customer Money
+  | SetLimit Customer (Maybe Money)
+  | ShowBalance Customer
+  | ListCustomers
+  deriving (Eq, Show)
+
+-- A quoted text is only good for a name, so what was quoted is remembered.
+data Token = Word String | Quoted String
+  deriving (Eq, Show)
+
+-- A line of spaces, or a comment.
+isNothing :: String -> Bool
+isNothing line = S.null rest || S.isPrefixOf "#" rest
+  where
+    rest = skipSpaces line
+
+-- Nothing for what is a bad command. The lines that are nothing are left out before.
+readCommand :: String -> Maybe Command
+readCommand line = tokens line >>= \case
+  [Word "product", Word s, n, Word p] -> SetProduct <$> sku s <*> terms n p "0%" ByUnit
+  [Word "product", Word s, n, Word p, Word "kg"] -> SetProduct <$> sku s <*> terms n p "0%" ByKilo
+  [Word "product", Word s, n, Word p, Word t] -> SetProduct <$> sku s <*> terms n p t ByUnit
+  [Word "product", Word s, n, Word p, Word t, Word "kg"] -> SetProduct <$> sku s <*> terms n p t ByKilo
+  [Word "receive", Word s, Word q] -> Receive <$> sku s <*> readQuantity q <*> Just mainWarehouse
+  [Word "receive", Word s, Word q, Word w] -> Receive <$> sku s <*> readQuantity q <*> warehouse w
+  [Word "move", Word s, Word q, Word from, Word to] -> Move <$> sku s <*> readQuantity q <*> warehouse from <*> warehouse to
+  [Word "warehouse", Word w] -> NewWarehouse <$> warehouse w
+  [Word "bulk", Word s, Word q, Word p] -> SetBulk <$> sku s <*> readQuantity q <*> price p
+  Word "code" : Word c : Word d : skus -> SetCode <$> codeName c <*> (Code <$> discount d <*> mapM skuToken skus)
+  [Word "stock"] -> Just ShowStock
+  [Word "order", customer] -> Just (NewOrder (name customer))
+  [Word "add", Word o, Word s, Word q] -> Add <$> number o <*> sku s <*> readQuantity q
+  [Word "remove", Word o, Word s] -> Remove <$> number o <*> sku s
+  [Word "use", Word o, Word "none"] -> Use <$> number o <*> Just Nothing
+  [Word "use", Word o, Word c] -> Use <$> number o <*> (Just <$> codeName c)
+  [Word "place", Word o] -> Place <$> number o
+  [Word "ship", Word o] -> Ship <$> number o <*> Just Nothing
+  [Word "ship", Word o, Word w] -> Ship <$> number o <*> (Just <$> warehouse w)
+  [Word "cancel", Word o] -> Cancel <$> number o
+  [Word "return", Word o, Word s, Word q] -> Return <$> number o <*> sku s <*> readQuantity q <*> Just mainWarehouse
+  [Word "return", Word o, Word s, Word q, Word w] -> Return <$> number o <*> sku s <*> readQuantity q <*> warehouse w
+  [Word "show", Word o] -> ShowOrder <$> number o
+  [Word "orders"] -> Just (ListOrders Nothing)
+  [Word "orders", Word s] -> ListOrders . Just <$> status s
+  [Word "pay", customer, Word a] -> Pay (name customer) <$> price a
+  [Word "limit", customer, Word "none"] -> Just (SetLimit (name customer) Nothing)
+  [Word "limit", customer, Word a] -> SetLimit (name customer) . Just <$> readMoney a
+  [Word "balance", customer] -> Just (ShowBalance (name customer))
+  [Word "customers"] -> Just ListCustomers
+  _ -> Nothing
+
+-- Nothing if there is a quote out of its place. Only a space separates: a tab is a character like any other.
+tokens :: String -> Maybe [Token]
+tokens text = case S.uncons rest of
+  Nothing -> Just []
+  Just ('"', inside) -> do
+    let (quoted, end) = S.break (== '"') inside
+    after <- S.stripPrefix "\"" end
+    if S.null quoted || not (S.null after || S.isPrefixOf " " after)
+      then Nothing
+      else (Quoted quoted :) <$> tokens after
+  Just _ -> do
+    let (word, after) = S.break (== ' ') rest
+    if S.elem '"' word then Nothing else (Word word :) <$> tokens after
+  where
+    rest = skipSpaces text
+
+skipSpaces :: String -> String
+skipSpaces = S.dropWhile (== ' ')
+
+name :: Token -> String
+name = \case
+  Word text -> text
+  Quoted text -> text
+
+sku :: String -> Maybe Sku
+sku text = case S.uncons text of
+  Just (first, rest) | isCapital first, S.all (\c -> isCapital c || isDigit c || c == '-') rest -> Just text
+  _ -> Nothing
+  where
+    isCapital c = c >= 'A' && c <= 'Z'
+
+skuToken :: Token -> Maybe Sku
+skuToken = \case
+  Word text -> sku text
+  Quoted _ -> Nothing
+
+-- A code and a warehouse are written as a SKU is.
+codeName :: String -> Maybe CodeName
+codeName = sku
+
+warehouse :: String -> Maybe Warehouse
+warehouse = sku
+
+terms :: Token -> String -> String -> Measure -> Maybe Terms
+terms n p t measure = Terms (name n) <$> price p <*> readPercent t <*> Just measure
+
+-- A percent or an amount, and neither can be 0.
+discount :: String -> Maybe Discount
+discount text = case readPercent text of
+  Just percent -> if percent > Percent 0 then Just (PercentOff percent) else Nothing
+  Nothing -> AmountOff <$> price text
+
+-- An order: one to six digits that do not start with 0.
+number :: String -> Maybe Int
+number text
+  | S.length text >= 1, S.length text <= 6, S.all isDigit text, not (S.isPrefixOf "0" text) = readMaybe text
+  | otherwise = Nothing
+
+-- An amount above 0.00.
+price :: String -> Maybe Money
+price text = case readMoney text of
+  Just amount | amount > Money 0 -> Just amount
+  _ -> Nothing
+
+status :: String -> Maybe Status
+status = \case
+  "draft" -> Just Draft
+  "waiting" -> Just Waiting
+  "placed" -> Just Placed
+  "sending" -> Just Sending
+  "shipped" -> Just Shipped
+  "cancelled" -> Just Cancelled
+  _ -> Nothing

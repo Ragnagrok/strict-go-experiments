@@ -1,0 +1,374 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/command.go new/internal/script/command.go
+--- base/a/internal/script/command.go	2026-12-22 17:33:02.051395293 -0300
++++ new/internal/script/command.go	2026-12-22 17:51:22.712706751 -0300
+@@ -61,14 +61,15 @@
+ 	"move":      readMove,
+ 	"minimum":   readMinimum,
+ 
+-	"order":  readOrder,
+-	"add":    readAdd,
+-	"remove": readRemove,
+-	"use":    readUse,
+-	"place":  readPlace,
+-	"ship":   readShip,
+-	"cancel": readCancel,
+-	"return": readReturn,
++	"order":    readOrder,
++	"add":      readAdd,
++	"remove":   readRemove,
++	"use":      readUse,
++	"delivery": readDelivery,
++	"place":    readPlace,
++	"ship":     readShip,
++	"cancel":   readCancel,
++	"return":   readReturn,
+ 
+ 	"pay":   readPay,
+ 	"limit": readLimit,
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/delivery_test.go new/internal/script/delivery_test.go
+--- base/a/internal/script/delivery_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/delivery_test.go	2026-12-22 17:51:29.642118346 -0300
+@@ -0,0 +1,182 @@
++package script
++
++import (
++	"fmt"
++	"math/rand"
++	"strings"
++	"testing"
++)
++
++// The delivery of an order (CHANGE.md): a line at 0% that is in the net, the
++// total, what the customer owes and the sales, but not in what codes take from
++// nor in what returns give back.
++
++func answersTo(t *testing.T, input string) string {
++	t.Helper()
++	var out strings.Builder
++	if err := Print(strings.NewReader(input), &out); err != nil {
++		t.Fatal(err)
++	}
++	return out.String()
++}
++
++func TestDelivery(t *testing.T) {
++	for _, c := range []struct{ name, input, want string }{
++		{"the example", `product PEN "Blue pen" 2.00
++order Ana
++add 1 PEN 2
++delivery 1 3.00
++show 1
++`, `order 1
++order 1 Ana: draft
++  2 x PEN Blue pen 2.00 = 4.00
++delivery 3.00
++net 7.00
++total 7.00
++`},
++		{"errors and zero", `product PEN "Blue pen" 2.00
++receive PEN 5
++delivery 7 3.00
++order Ana
++delivery 1 3.00
++delivery 1 3
++delivery 1 -1.00
++delivery 1 0.00
++place 1
++add 1 PEN 1
++delivery 1 3.00
++place 1
++delivery 1 4.00
++show 1
++delivery 1 0.00
++`, `error: no order 7
++order 1
++error: bad command
++error: bad command
++error: order 1 is empty
++error: order 1 is placed
++order 1 Ana: placed
++  1 x PEN Blue pen 2.00 = 2.00
++delivery 3.00
++net 5.00
++total 5.00
++error: order 1 is placed
++`},
++		{"no code takes from it, tax is at 0%", `product PEN "Blue pen" 2.00 21%
++receive PEN 5
++code SPRING 10% PEN
++order Ana
++add 1 PEN 2
++use 1 SPRING
++delivery 1 3.00
++show 1
++`, `order 1
++order 1 Ana: draft
++  2 x PEN Blue pen 2.00 = 4.00
++delivery 3.00
++code SPRING -0.40
++net 6.60
++tax 21% 0.76
++total 7.36
++`},
++		{"it is owed and limited as a line", `product PEN "Blue pen" 2.00
++receive PEN 5
++order Ana
++add 1 PEN 2
++delivery 1 3.00
++limit Ana 6.00
++place 1
++limit Ana 7.00
++place 1
++balance Ana
++pay Ana 2.00
++balance Ana
++orders
++`, `order 1
++error: Ana would owe 7.00, over 6.00
++Ana owes 7.00
++Ana owes 5.00
++1 Ana placed 7.00
++`},
++		{"returns do not give it back, a cancel with a part sent keeps it", `product PEN "Blue pen" 2.00
++warehouse SOUTH
++receive PEN 1
++receive PEN 1 SOUTH
++order Ana
++add 1 PEN 2
++delivery 1 3.00
++place 1
++ship 1 SOUTH
++show 1
++cancel 1
++show 1
++return 1 PEN 1
++balance Ana
++`, `order 1
++parcel 1 from SOUTH: 1 PEN
++order 1 Ana: sending
++  2 x PEN Blue pen 2.00 = 4.00
++delivery 3.00
++net 7.00
++total 7.00
++parcel 1 from SOUTH: 1 PEN
++order 1 Ana: shipped
++  1 x PEN Blue pen 2.00 = 2.00
++delivery 3.00
++net 5.00
++total 5.00
++parcel 1 from SOUTH: 1 PEN
++refund 2.00
++Ana owes 3.00
++`},
++		{"sales and taxes count it only once something was sent", `product PEN "Blue pen" 2.00 21%
++receive PEN 10
++order Ana
++add 1 PEN 2
++delivery 1 3.00
++place 1
++ship 1
++order Bo
++add 2 PEN 1
++delivery 2 5.00
++order Cy
++delivery 3 4.00
++add 3 PEN 1
++cancel 3
++report sales
++report taxes
++delivery 1 1.00
++`, `order 1
++parcel 1 from MAIN: 2 PEN
++order 2
++order 3
++PEN 2 4.84
++delivery 3.00
++total 7.84
++0% 3.00 0.00
++21% 4.00 0.84
++error: order 1 is shipped
++`},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			if got := answersTo(t, c.input); got != c.want {
++				t.Errorf("got:\n%s\nwant:\n%s", got, c.want)
++			}
++		})
++	}
++}
++
++// With random quantities and deliveries, the total is the lines and the delivery.
++func TestDeliveryIsInTheTotal(t *testing.T) {
++	for range 100 {
++		qty, delivery := 1+rand.Intn(20), rand.Intn(100000)
++		input := fmt.Sprintf("product PEN Pen 2.00\nreceive PEN 100\norder Ana\nadd 1 PEN %d\ndelivery 1 %d.%02d\nplace 1\nshow 1\n",
++			qty, delivery/100, delivery%100)
++		cents := qty*200 + delivery
++		want := fmt.Sprintf("total %d.%02d\n", cents/100, cents%100)
++		got := answersTo(t, input)
++		if !strings.HasSuffix(got, want) {
++			t.Fatalf("want the end %q, got:\n%s\nscript:\n%s", want, got, input)
++		}
++	}
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/orders.go new/internal/script/orders.go
+--- base/a/internal/script/orders.go	2026-12-22 17:32:17.850273732 -0300
++++ new/internal/script/orders.go	2026-12-22 17:50:46.407882263 -0300
+@@ -24,6 +24,11 @@
+ 	return silent(func(s *shop.Shop) error { return s.Remove(n, sku) })
+ }
+ 
++func readDelivery(a *args) action {
++	n, amount := a.order(), a.amount()
++	return silent(func(s *shop.Shop) error { return s.Deliver(n, amount) })
++}
++
+ func readUse(a *args) action {
+ 	n := a.order()
+ 	if a.skip("none") {
+@@ -126,10 +131,13 @@
+ 			taxes = append(taxes, fmt.Sprintf("tax %s %s", t.Rate, t.Amount))
+ 		}
+ 	}
++	if b.Delivery > 0 {
++		lines = append(lines, fmt.Sprintf("delivery %s", b.Delivery))
++	}
+ 	if b.Code != "" {
+ 		lines = append(lines, fmt.Sprintf("code %s -%s", b.Code, b.Discount))
+ 	}
+-	if b.Code != "" || len(taxes) > 0 {
++	if b.Code != "" || b.Delivery > 0 || len(taxes) > 0 {
+ 		lines = append(lines, fmt.Sprintf("net %s", b.Net))
+ 	}
+ 	lines = append(lines, taxes...)
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/reports.go new/internal/script/reports.go
+--- base/a/internal/script/reports.go	2026-12-22 17:32:17.852273738 -0300
++++ new/internal/script/reports.go	2026-12-22 17:50:48.002887536 -0300
+@@ -30,6 +30,9 @@
+ 	for _, p := range sales.Products {
+ 		lines = append(lines, fmt.Sprintf("%s %s %s", p.SKU, p.Amount(), p.Paid))
+ 	}
++	if sales.Delivery > 0 {
++		lines = append(lines, fmt.Sprintf("delivery %s", sales.Delivery))
++	}
+ 	return append(lines, fmt.Sprintf("total %s", sales.Total))
+ }
+ 
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/bill.go new/internal/shop/bill.go
+--- base/a/internal/shop/bill.go	2026-12-22 17:32:17.832214720 -0300
++++ new/internal/shop/bill.go	2026-12-22 17:50:38.437855913 -0300
+@@ -9,8 +9,9 @@
+ // terms are the conditions under which an order is sold: with its lines, all
+ // that is needed for its bill.
+ type terms struct {
+-	offers map[SKU]offer // one for each line
+-	code   *code         // nil if it has none
++	offers   map[SKU]offer // one for each line
++	code     *code         // nil if it has none
++	delivery Money         // what it is charged for taking it to its customer
+ }
+ 
+ // offer is how a product is sold in an order.
+@@ -22,7 +23,7 @@
+ 
+ // termsToday are the terms of a draft as the shop is now.
+ func (s *Shop) termsToday(o *order) terms {
+-	t := terms{offers: make(map[SKU]offer, len(o.lines)), code: s.codes[o.code]}
++	t := terms{offers: make(map[SKU]offer, len(o.lines)), code: s.codes[o.code], delivery: o.delivery}
+ 	for _, l := range o.lines {
+ 		p := l.product
+ 		t.offers[p.sku] = offer{name: p.name, price: p.priceFor(l.qty, o.customer.list), tax: p.tax}
+@@ -35,8 +36,9 @@
+ 	Lines    []BillLine
+ 	Code     CodeName // empty if there is none
+ 	Discount Money    // all that the code takes
+-	Net      Money
+-	Taxes    []Tax // one for each rate, from the lowest
++	Delivery Money    // for taking it to the customer; 0 if there is none
++	Net      Money    // with the delivery, which is a line at 0%
++	Taxes    []Tax    // one for each rate, from the lowest
+ 	Total    Money
+ }
+ 
+@@ -109,6 +111,12 @@
+ 		b.Total += net + tax
+ 		rates.add(Tax{Rate: offer.tax, Net: net, Amount: tax})
+ 	}
++	if t.delivery > 0 {
++		b.Delivery = t.delivery
++		b.Net += t.delivery
++		b.Total += t.delivery
++		rates.add(Tax{Rate: 0, Net: t.delivery})
++	}
+ 	b.Taxes = rates.byRate()
+ 	return b
+ }
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/order.go new/internal/shop/order.go
+--- base/a/internal/shop/order.go	2026-12-22 17:32:17.858273757 -0300
++++ new/internal/shop/order.go	2026-12-22 17:50:40.233861851 -0300
+@@ -35,6 +35,7 @@
+ 	state    State
+ 	lines    []*line  // in the order they were added, one at most for each product
+ 	code     CodeName // of a draft; empty if it has none
++	delivery Money    // of a draft: what it is charged for taking it to the customer
+ 	fixed    *terms   // nil only in a draft, whose terms are those of today
+ 	parcels  []Parcel
+ }
+@@ -137,6 +138,21 @@
+ 	return o.setCode("")
+ }
+ 
++// Deliver sets what a draft is charged for taking it to its customer; 0 is
++// none. The delivery is not a line: no code takes from it and no return gives
++// it back.
++func (s *Shop) Deliver(n OrderNumber, amount Money) error {
++	o, err := s.order(n)
++	if err != nil {
++		return err
++	}
++	if o.state != Draft {
++		return o.is()
++	}
++	o.delivery = amount
++	return nil
++}
++
+ func (o *order) setCode(name CodeName) error {
+ 	if o.state != Draft {
+ 		return o.is()
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/report.go new/internal/shop/report.go
+--- base/a/internal/shop/report.go	2026-12-22 17:32:17.832197037 -0300
++++ new/internal/shop/report.go	2026-12-22 17:50:43.049871161 -0300
+@@ -3,7 +3,8 @@
+ // Sales is what was sent of the products, less what came back.
+ type Sales struct {
+ 	Products []ProductSales // those of which some was ever sent, by SKU
+-	Total    Money          // the sum of what was paid
++	Delivery Money          // of the orders of which something was sent
++	Total    Money          // the sum of what was paid, and the delivery
+ }
+ 
+ // ProductSales is what was sold of a product in all the orders.
+@@ -17,11 +18,13 @@
+ // Sales counts what was sold.
+ func (s *Shop) Sales() Sales {
+ 	sold := map[*product]ProductSales{}
++	var delivery Money
+ 	for _, o := range s.orders {
+ 		if !o.state.hasSent() {
+ 			continue
+ 		}
+ 		bill := s.bill(o)
++		delivery += bill.Delivery
+ 		for i, l := range o.lines {
+ 			if l.sent == 0 {
+ 				continue
+@@ -34,7 +37,7 @@
+ 		}
+ 	}
+ 
+-	var sales Sales
++	sales := Sales{Delivery: delivery, Total: delivery}
+ 	for _, p := range s.productsBySKU() {
+ 		sum, ok := sold[p]
+ 		if !ok {

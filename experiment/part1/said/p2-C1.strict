@@ -1,0 +1,1 @@
+internal/batch/batch.go:93:2: [check] the error is dropped: return it, or do something about it

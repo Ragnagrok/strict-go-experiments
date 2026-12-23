@@ -1,0 +1,27 @@
+-- Money in cents, written as the shop writes an AMOUNT: 1.50, 0.05, 1200.00.
+module Money (Cents, readAmount, showAmount) where
+
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Text.Read (readMaybe)
+
+type Cents = Int
+
+-- An AMOUNT, read into cents. One to seven digits before the point, which do not start with 0 unless they are
+-- just a 0; then a point and two digits. Nothing for any other text.
+readAmount :: String -> Maybe Cents
+readAmount s = case S.splitOn "." s of
+  [whole, fraction]
+    | wholeOk whole && S.length fraction == 2 && S.all isDigit fraction -> do
+      w <- readMaybe whole
+      f <- readMaybe fraction
+      Just (w * 100 + f)
+  _ -> Nothing
+  where
+    wholeOk w = S.length w >= 1 && S.length w <= 7 && S.all isDigit w && (w == "0" || not (S.isPrefixOf "0" w))
+
+-- The AMOUNT that is these cents, always with two digits after the point.
+showAmount :: Cents -> String
+showAmount c = show (c `div` 100) ++ "." ++ pad (c `mod` 100)
+  where
+    pad n = if n < 10 then "0" ++ show n else show n

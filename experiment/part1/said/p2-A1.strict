@@ -1,0 +1,1 @@
+internal/shop/order.go:151:58: [nil] nil as *Code: return it only with an error or a false, or make a sealed interface with a variant for nothing

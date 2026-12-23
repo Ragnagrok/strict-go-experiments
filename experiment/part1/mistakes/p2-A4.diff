@@ -1,0 +1,24 @@
+diff -ru right/p2/internal/shop/product.go p2-A4/internal/shop/product.go
+--- right/p2/internal/shop/product.go	2026-12-22 13:50:54.607904223 -0300
++++ p2-A4/internal/shop/product.go	2026-12-22 14:04:25.402117027 -0300
+@@ -55,13 +55,16 @@
+ 
+ // priceFor is what each costs in a line of this many.
+ func (p *product) priceFor(q amount.Quantity) amount.Money {
+-	price, reached := p.Price, amount.Quantity(0)
+-	for from, bulkPrice := range p.bulk {
++	if len(p.bulk) == 0 {
++		return p.Price
++	}
++	var reached amount.Quantity
++	for from := range p.bulk {
+ 		if reached < from && from <= q {
+-			price, reached = bulkPrice, from
++			reached = from
+ 		}
+ 	}
+-	return price
++	return p.bulk[reached]
+ }
+ 
+ // item is a line of this many, at the prices of today.

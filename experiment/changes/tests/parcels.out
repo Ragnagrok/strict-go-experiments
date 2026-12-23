@@ -1,0 +1,12 @@
+order 1
+parcel 1 from SOUTH: 2 PEN
+PEN 4 (3 reserved)
+  MAIN 3 (3 reserved)
+  SOUTH 1
+order 1 Ana: shipped
+  2 x PEN Blue pen 2.00 = 4.00
+total 4.00
+parcel 1 from SOUTH: 2 PEN
+PEN 4
+  MAIN 3
+  SOUTH 1

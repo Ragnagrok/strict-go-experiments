@@ -1,0 +1,75 @@
+-- Money, quantities and percents: whole numbers underneath, and every rounding is a half up.
+module Amounts
+  ( Money (..)
+  , Quantity (..)
+  , Percent (..)
+  , Measure (..)
+  , costOf
+  , percentOf
+  , portion
+  , isWhole
+  , writeMoney
+  , writeQuantity
+  , writePercent
+  ) where
+
+import qualified Data.String as S
+
+newtype Money = Money {cents :: Int}
+  deriving (Eq, Ord, Show)
+  deriving newtype (Num)
+
+-- In thousandths of a unit, or of a kilo.
+newtype Quantity = Quantity {thousandths :: Int}
+  deriving (Eq, Ord, Show)
+  deriving newtype (Num)
+
+newtype Percent = Percent {points :: Int}
+  deriving (Eq, Ord, Show)
+
+-- How a product is sold.
+data Measure = ByUnit | ByKilo
+  deriving (Eq, Show)
+
+costOf :: Quantity -> Money -> Money
+costOf quantity price = Money (share price.cents quantity.thousandths 1000)
+
+percentOf :: Percent -> Money -> Money
+percentOf percent money = Money (share money.cents percent.points 100)
+
+-- What this part of the whole costs, when the whole costs that.
+portion :: Money -> Quantity -> Quantity -> Money
+portion cost part whole = Money (share cost.cents part.thousandths whole.thousandths)
+
+-- amount * part / whole, of numbers that are not negative. The product may not fit in an Int.
+share :: Int -> Int -> Int -> Int
+share amount part whole = fromInteger ((2 * toInteger amount * toInteger part + n) `div` (2 * n))
+  where
+    n = toInteger whole
+
+isWhole :: Quantity -> Bool
+isWhole quantity = quantity.thousandths `mod` 1000 == 0
+
+writeMoney :: Money -> String
+writeMoney money = sign ++ decimal 2 (abs money.cents)
+  where
+    sign = if money < 0 then "-" else ""
+
+-- 3 of what is sold by the unit; 2.5 kg, with no decimals that say nothing, of the rest.
+writeQuantity :: Measure -> Quantity -> String
+writeQuantity measure quantity = case measure of
+  ByUnit -> short
+  ByKilo -> short ++ " kg"
+  where
+    short
+      | isWhole quantity = show (quantity.thousandths `div` 1000)
+      | otherwise = S.dropWhileEnd (== '0') (decimal 3 quantity.thousandths)
+
+writePercent :: Percent -> String
+writePercent percent = show percent.points ++ "%"
+
+-- A whole number written with its last digits after a point.
+decimal :: Int -> Int -> String
+decimal places n = show (n `div` unit) ++ "." ++ S.justifyRight places '0' (show (n `mod` unit))
+  where
+    unit = 10 ^ places

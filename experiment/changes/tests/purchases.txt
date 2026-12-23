@@ -1,0 +1,14 @@
+product APPLE "Red apple" 1.50 kg
+supplier Acme
+supplier Acme
+buy Acme APPLE 10 0.80
+buy Acme APPLE 5 0.90
+buy Bolt APPLE 5 0.90
+arrive 1 4
+purchases
+arrive 1 7
+arrive 1
+drop 2
+drop 1
+purchases
+history APPLE

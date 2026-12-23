@@ -1,0 +1,22 @@
+-- Each script of tests/ writes what its .out says.
+module ScriptsTest (scriptsWriteTheirOut) where
+
+import qualified Data.String as S
+import qualified Shop.State as Shop
+import System.Directory (listDirectory)
+import Test.QuickCheck
+import Ways.Script
+
+scriptsWriteTheirOut :: Property
+scriptsWriteTheirOut = ioProperty (do
+  files <- either (const []) id <$> listDirectory "tests"
+  let names = [name | file <- files, Just name <- [S.stripSuffix ".txt" file]]
+  checks <- forM names (\name -> do
+    script <- contents (name ++ ".txt")
+    expected <- contents (name ++ ".out")
+    done <- run keepNothing Shop.empty script
+    pure (counterexample name (unlines done.written === expected)))
+  pure (conjoin (property (not (null names)) : checks)))
+
+contents :: String -> IO String
+contents file = either (error . (.message)) id <$> readFile ("tests/" ++ file)

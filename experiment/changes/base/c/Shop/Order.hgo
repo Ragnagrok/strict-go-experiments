@@ -1,0 +1,103 @@
+-- An order, and what it has in each moment of its life.
+module Shop.Order
+  ( Order (..)
+  , Phase (..)
+  , Basket (..)
+  , Dispatch (..)
+  , Load (..)
+  , Parcel (..)
+  , Returned (..)
+  , Stage (..)
+  , stage
+  , isOpen
+  , addItem
+  , sentOf
+  , returnedOf
+  , owedBill
+  , charged
+  ) where
+
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Shop.Amounts
+import Shop.Billing
+import Shop.Names
+
+data Order = Order {customer :: Customer, phase :: Phase}
+  deriving (Eq, Show)
+
+-- An order being written is priced as of today, so it has no bill; the others keep that of when they were no longer so.
+data Phase
+  = Writing Basket
+  | Queued Bill
+  | Active Bill Dispatch
+  | Ended Bill
+  deriving (Eq, Show)
+
+-- What an order asks for, in the order it was added, each product once.
+data Basket = Basket {wanted :: [(Sku, Quantity)], code :: Maybe CodeName}
+  deriving (Eq, Show)
+
+-- What is reserved and has not left, in the order of the lines, the parcels that left, and what came back of them.
+data Dispatch = Dispatch
+  { pending :: [(Warehouse, Load)]
+  , parcels :: [Parcel]
+  , returns :: Map Sku Returned
+  }
+  deriving (Eq, Show)
+
+data Load = Load {sku :: Sku, measure :: Measure, quantity :: Quantity}
+  deriving (Eq, Show)
+
+data Parcel = Parcel {warehouse :: Warehouse, loads :: [Load]}
+  deriving (Eq, Show)
+
+data Returned = Returned {quantity :: Quantity, refunded :: Money}
+  deriving (Eq, Show)
+
+-- The state of an order, as it is read and written.
+data Stage = Draft | Waiting | Placed | Sending | Shipped | Cancelled
+  deriving (Eq, Show, Enum, Bounded)
+
+stage :: Order -> Stage
+stage order = case order.phase of
+  Writing _ -> Draft
+  Queued _ -> Waiting
+  Active _ dispatch
+    | null dispatch.pending -> Shipped
+    | null dispatch.parcels -> Placed
+    | otherwise -> Sending
+  Ended _ -> Cancelled
+
+-- Placed, in any way, and with something that has not left.
+isOpen :: Order -> Bool
+isOpen order = stage order `elem` [Waiting, Placed, Sending]
+
+-- A line more, or more of the one there is.
+addItem :: Sku -> Quantity -> Basket -> Basket
+addItem sku quantity basket
+  | any ((== sku) . fst) basket.wanted =
+      basket {wanted = [(s, if s == sku then n + quantity else n) | (s, n) <- basket.wanted]}
+  | otherwise = basket {wanted = basket.wanted ++ [(sku, quantity)]}
+
+-- How much of a product has left.
+sentOf :: Dispatch -> Sku -> Quantity
+sentOf dispatch sku = sum [l.quantity | p <- dispatch.parcels, l <- p.loads, l.sku == sku]
+
+-- What came back of a product, and what was given back for it.
+returnedOf :: Dispatch -> Sku -> Returned
+returnedOf dispatch sku = Map.findWithDefault (Returned {quantity = 0, refunded = 0}) sku dispatch.returns
+
+-- The bill of an order that is owed.
+owedBill :: Order -> Maybe Bill
+owedBill order = case order.phase of
+  Writing _ -> Nothing
+  Queued bill -> Just bill
+  Active bill _ -> Just bill
+  Ended _ -> Nothing
+
+-- What the customer has to pay for an order, less what was given back.
+charged :: Order -> Money
+charged order = maybe 0 total (owedBill order) - case order.phase of
+  Active _ dispatch -> sum (map (.refunded) (Map.elems dispatch.returns))
+  _ -> 0

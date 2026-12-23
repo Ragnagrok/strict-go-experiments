@@ -1,0 +1,99 @@
+-- What the lines of an order cost, with their discount and their taxes.
+module Shop.Billing
+  ( Discount (..)
+  , Code (..)
+  , Item (..)
+  , Line (..)
+  , Bill (..)
+  , charge
+  , keeping
+  , netOf
+  , paidFor
+  , partOf
+  , total
+  , net
+  , taken
+  , taxes
+  ) where
+
+import Data.List (mapAccumL)
+import qualified Data.Map as Map
+import qualified Data.Set as Set
+import Data.Set (Set)
+import Shop.Amounts
+import Shop.Names
+
+data Discount = PercentOff Percent | AmountOff Money
+  deriving (Eq, Show)
+
+-- A discount, and the products it is for: with none, it is for all.
+data Code = Code {name :: CodeName, discount :: Discount, products :: Set Sku}
+  deriving (Eq, Show)
+
+-- So much of a product, with the name, the price and the tax it has in the order.
+data Item = Item
+  { sku :: Sku
+  , name :: String
+  , measure :: Measure
+  , quantity :: Quantity
+  , price :: Money
+  , rate :: Percent
+  }
+  deriving (Eq, Show)
+
+-- The cost is without the discount, and the tax is that of what the discount leaves.
+data Line = Line {item :: Item, cost :: Money, discounted :: Money, tax :: Money}
+  deriving (Eq, Show)
+
+-- Made by charge and keeping only, so its lines always follow from its items and its code.
+data Bill = Bill {lines :: [Line], code :: Maybe Code}
+  deriving (Eq, Show)
+
+charge :: Maybe Code -> [Item] -> Bill
+charge code items = Bill {lines = zipWith line costs (discounts code costs), code}
+  where
+    costs = [(item, costOf item.quantity item.price) | item <- items]
+    line (item, cost) discounted =
+      Line {item, cost, discounted, tax = percentOf item.rate (cost - discounted)}
+
+-- What the code takes from each line.
+discounts :: Maybe Code -> [(Item, Money)] -> [Money]
+discounts Nothing costs = map (const 0) costs
+discounts (Just code) costs = case code.discount of
+  PercentOff percent -> [if covers item then percentOf percent cost else 0 | (item, cost) <- costs]
+  AmountOff amount -> snd (mapAccumL use amount costs)
+  where
+    covers item = Set.null code.products || Set.member item.sku code.products
+    use left (item, cost)
+      | covers item = let used = min left cost in (left - used, used)
+      | otherwise = (left, 0)
+
+-- The bill for only this much of each product, at the prices it had.
+keeping :: (Sku -> Quantity) -> Bill -> Bill
+keeping quantityOf bill =
+  charge bill.code [kept | l <- bill.lines, let kept = l.item {quantity = quantityOf l.item.sku}, kept.quantity > 0]
+
+-- What a line costs with its discount and without its tax.
+netOf :: Line -> Money
+netOf l = l.cost - l.discounted
+
+-- What the customer pays for a line, with its discount and its tax.
+paidFor :: Line -> Money
+paidFor l = netOf l + l.tax
+
+-- What this many of the line cost, by what netOf or paidFor says of the whole of it.
+partOf :: (Line -> Money) -> Line -> Quantity -> Money
+partOf amount l quantity = portion (amount l) quantity l.item.quantity
+
+total :: Bill -> Money
+total bill = sum (map paidFor bill.lines)
+
+net :: Bill -> Money
+net bill = sum (map netOf bill.lines)
+
+taken :: Bill -> Money
+taken bill = sum (map (.discounted) bill.lines)
+
+-- The tax of each rate that a line has, from the lowest, without 0%.
+taxes :: Bill -> [(Percent, Money)]
+taxes bill = Map.toList (Map.fromListWith (+) [(l.item.rate, l.tax) | l <- bill.lines, l.item.rate > Percent 0])

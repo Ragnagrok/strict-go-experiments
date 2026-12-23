@@ -1,0 +1,102 @@
+diff -ru right/p2/internal/shop/bill.go p2-D2/internal/shop/bill.go
+--- right/p2/internal/shop/bill.go	2026-12-22 13:50:54.609904230 -0300
++++ p2-D2/internal/shop/bill.go	2026-12-22 14:04:25.402596686 -0300
+@@ -20,11 +20,11 @@
+ 	SKUs     []SKU
+ }
+ 
+-func noCode() Code {
+-	return Code{Name: NoCode, Discount: NoDiscount{}, SKUs: nil}
++func noCode() *Code {
++	return &Code{Name: NoCode, Discount: NoDiscount{}, SKUs: nil}
+ }
+ 
+-func (c Code) isFor(sku SKU) bool {
++func (c *Code) isFor(sku SKU) bool {
+ 	return len(c.SKUs) == 0 || slices.Contains(c.SKUs, sku)
+ }
+ 
+@@ -104,15 +104,14 @@
+ }
+ 
+ // charge counts what the items cost with the discount of a code.
+-func charge(items []Item, code Code) Bill {
++func charge(items []Item, code *Code) Bill {
+ 	bill := Bill{Lines: nil, Code: code.Name, Discount: 0, Net: 0, Taxes: nil}
+ 	taxes := map[amount.Percent]amount.Money{}
+-	discount := code.Discount
+ 	for _, item := range items {
+ 		cost := item.Price.Times(item.Quantity)
+ 		var taken amount.Money
+ 		if code.isFor(item.SKU) {
+-			taken, discount = discount.take(cost)
++			taken, code.Discount = code.Discount.take(cost)
+ 		}
+ 		net := cost - taken
+ 		tax := item.Tax.Of(net)
+diff -ru right/p2/internal/shop/catalog.go p2-D2/internal/shop/catalog.go
+--- right/p2/internal/shop/catalog.go	2026-12-22 13:51:04.675109659 -0300
++++ p2-D2/internal/shop/catalog.go	2026-12-22 14:04:25.402519446 -0300
+@@ -41,7 +41,7 @@
+ 			return err
+ 		}
+ 	}
+-	s.codes[code.Name] = code
++	s.codes[code.Name] = &code
+ 	return nil
+ }
+ 
+diff -ru right/p2/internal/shop/order.go p2-D2/internal/shop/order.go
+--- right/p2/internal/shop/order.go	2026-12-22 13:51:04.675173786 -0300
++++ p2-D2/internal/shop/order.go	2026-12-22 14:04:25.402569252 -0300
+@@ -117,7 +117,7 @@
+ type agreement struct {
+ 	progress State // any but Draft
+ 	lines    []*agreedLine
+-	code     Code
++	code     *Code
+ 	parcels  []Parcel
+ }
+ 
+@@ -142,7 +142,7 @@
+ 	Quantity amount.Quantity
+ }
+ 
+-func newAgreement(progress State, items []Item, code Code) *agreement {
++func newAgreement(progress State, items []Item, code *Code) *agreement {
+ 	lines := make([]*agreedLine, 0, len(items))
+ 	for _, item := range items {
+ 		lines = append(lines, &agreedLine{item: item, reserved: nil, returned: 0, refunded: 0})
+diff -ru right/p2/internal/shop/ordering.go p2-D2/internal/shop/ordering.go
+--- right/p2/internal/shop/ordering.go	2026-12-22 13:53:32.530406657 -0300
++++ p2-D2/internal/shop/ordering.go	2026-12-22 14:04:25.402543818 -0300
+@@ -83,7 +83,7 @@
+ }
+ 
+ // code is what a code is today.
+-func (s *Shop) code(name CodeName) Code {
++func (s *Shop) code(name CodeName) *Code {
+ 	code, ok := s.codes[name]
+ 	if !ok {
+ 		return noCode()
+diff -ru right/p2/internal/shop/shop.go p2-D2/internal/shop/shop.go
+--- right/p2/internal/shop/shop.go	2026-12-22 13:50:54.635444251 -0300
++++ p2-D2/internal/shop/shop.go	2026-12-22 14:04:25.402503795 -0300
+@@ -8,7 +8,7 @@
+ type Shop struct {
+ 	products  map[SKU]*product
+ 	inventory *inventory
+-	codes     map[CodeName]Code
++	codes     map[CodeName]*Code
+ 	customers map[string]*customer
+ 	orders    []*order // the one of number n is at n-1
+ 	waiting   []*order // from the one that began to wait first
+@@ -19,7 +19,7 @@
+ 	return &Shop{
+ 		products:  map[SKU]*product{},
+ 		inventory: newInventory(),
+-		codes:     map[CodeName]Code{},
++		codes:     map[CodeName]*Code{},
+ 		customers: map[string]*customer{},
+ 		orders:    nil,
+ 		waiting:   nil,

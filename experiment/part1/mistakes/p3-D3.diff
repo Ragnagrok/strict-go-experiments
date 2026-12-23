@@ -1,0 +1,49 @@
+diff -ru right/p3/internal/shop/bill.go p3-D3/internal/shop/bill.go
+--- right/p3/internal/shop/bill.go	2026-12-22 13:50:39.025850837 -0300
++++ p3-D3/internal/shop/bill.go	2026-12-22 14:04:04.913554515 -0300
+@@ -1,7 +1,7 @@
+ package shop
+ 
+ import (
+-	"maps"
++	"cmp"
+ 	"slices"
+ )
+ 
+@@ -109,7 +109,7 @@
+ 	if t.code != nil {
+ 		b.Code = t.code.name
+ 	}
+-	taxes := map[Percent]Money{}
++	taxes := map[SKU]Money{}
+ 	for _, l := range lines {
+ 		sku := l.product.sku
+ 		offer := t.offers[sku]
+@@ -128,12 +128,22 @@
+ 		b.Discount += discount
+ 		b.Net += net
+ 		b.Total += net + tax
+-		if offer.tax > 0 {
+-			taxes[offer.tax] += tax
+-		}
++		taxes[sku] = tax
+ 	}
+-	for _, rate := range slices.Sorted(maps.Keys(taxes)) {
+-		b.Taxes = append(b.Taxes, Tax{rate, taxes[rate]})
++	slices.SortFunc(lines, func(x, y *line) int {
++		return cmp.Compare(t.offers[x.product.sku].tax, t.offers[y.product.sku].tax)
++	})
++	for _, l := range lines {
++		sku := l.product.sku
++		rate := t.offers[sku].tax
++		if rate == 0 {
++			continue
++		}
++		if last := len(b.Taxes) - 1; last >= 0 && b.Taxes[last].Rate == rate {
++			b.Taxes[last].Amount += taxes[sku]
++			continue
++		}
++		b.Taxes = append(b.Taxes, Tax{rate, taxes[sku]})
+ 	}
+ 	return b
+ }

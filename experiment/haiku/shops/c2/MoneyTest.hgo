@@ -1,0 +1,20 @@
+-- Amounts: what is read as money, and what is written as money.
+module MoneyTest (readsAmounts, writesAmounts, amountsRoundTrip) where
+
+import Money
+import Test.QuickCheck
+
+readsAmounts :: Property
+readsAmounts =
+  property (parseAmount "1.50" == Just 150
+    && parseAmount "0.05" == Just 5
+    && parseAmount "0.50" == Just 50
+    && parseAmount "1200.00" == Just 120000
+    && parseAmount "1234567.00" == Just 123456700
+    && all ((== Nothing) . parseAmount) ["01.00", "1.5", "1.500", "12345678.00", ".50", "1.2.3", "-1.00", ""])
+
+writesAmounts :: Property
+writesAmounts = property (showCents 5 == "0.05" && showCents 150 == "1.50" && showCents 120000 == "1200.00")
+
+amountsRoundTrip :: NonNegative Int -> Property
+amountsRoundTrip (NonNegative n) = parseAmount (showCents (toInteger n)) === Just (toInteger n)

@@ -1,0 +1,79 @@
+module CommandTest
+  ( readsQuotedNames, readsEachCommand, readsTaxesBulksCodesAndUses, readsWarehouses, refusesWhatIsNotACommand
+  , readsReturnsAndAccounts, readsKilosAndWaiting
+  ) where
+
+import Command
+import Model
+import Pricing
+import Test.QuickCheck
+
+readsQuotedNames :: Property
+readsQuotedNames =
+  readCommand "product APPLE \"Red  apple\" 1.50" === Just (Define "APPLE" "Red  apple" 150 0 False)
+
+readsEachCommand :: Property
+readsEachCommand =
+  map readCommand
+    [ "receive APPLE 3", "stock", "order Ana", "add 2 PEN 1", "remove 2 PEN", "place 2", "ship 2"
+    , "cancel 2", "show 2", "orders", "orders placed"
+    ]
+  === map Just
+    [ Receive "APPLE" 3000 Nothing, Stock, NewOrder "Ana", AddLine 2 "PEN" 1000, RemoveLine 2 "PEN", Place 2, Ship 2 Nothing
+    , Cancel 2, ShowOrder 2, ListOrders Nothing, ListOrders (Just Placed)
+    ]
+
+readsTaxesBulksCodesAndUses :: Property
+readsTaxesBulksCodesAndUses =
+  map readCommand
+    [ "product A B 1.00", "product A B 1.00 0%", "product A B 1.00 100%", "product A B 1.00 10%"
+    , "bulk A 3 2.50", "code C 10%", "code C 1.50 A B", "code C 100% A", "use 3 none", "use 3 C"
+    ]
+  === map Just
+    [ Define "A" "B" 100 0 False, Define "A" "B" 100 0 False, Define "A" "B" 100 100 False, Define "A" "B" 100 10 False
+    , Bulk "A" 3000 250, DefineCode "C" (Percent 10) Nothing, DefineCode "C" (Off 150) (Just ["A", "B"])
+    , DefineCode "C" (Percent 100) (Just ["A"]), Use 3 Nothing, Use 3 (Just "C")
+    ]
+
+readsWarehouses :: Property
+readsWarehouses =
+  map readCommand
+    [ "warehouse SOUTH", "receive APPLE 3 SOUTH", "move APPLE 2 MAIN SOUTH", "ship 4 SOUTH", "ship 4"
+    , "orders sending"
+    ]
+  === map Just
+    [ NewWarehouse "SOUTH", Receive "APPLE" 3000 (Just "SOUTH"), Move "APPLE" 2000 "MAIN" "SOUTH", Ship 4 (Just "SOUTH")
+    , Ship 4 Nothing, ListOrders (Just Sending)
+    ]
+
+refusesWhatIsNotACommand :: Property
+refusesWhatIsNotACommand =
+  map readCommand
+    [ "", "STOCK", "receive apple 3", "receive \"APPLE\" 3", "orders lost", "add 0 APPLE 1", "stock x"
+    , "receive APPLE 0", "receive APPLE 0.000", "receive APPLE 01.5", "receive APPLE .5", "receive APPLE 1."
+    , "receive APPLE 1.5555", "receive APPLE 1000000.5", "receive APPLE \"1.5\"", "bulk A 0.000 1.00"
+    , "product A B 1.00 kg kg", "product A B 1.00 kg x", "product A B 1.00 \"kg\"", "orders waiting now"
+    ]
+  === replicate 20 Nothing
+
+readsReturnsAndAccounts :: Property
+readsReturnsAndAccounts =
+  map readCommand
+    [ "return 1 APPLE 2", "return 1 APPLE 2 SOUTH", "return 1 APPLE 0.5", "pay Ana 1.00", "balance \"Ana Paz\""
+    , "customers", "limit Ana 0.00", "limit Ana none"
+    ]
+  === map Just
+    [ Return 1 "APPLE" 2000 Nothing, Return 1 "APPLE" 2000 (Just "SOUTH"), Return 1 "APPLE" 500 Nothing, Pay "Ana" 100
+    , Balance "Ana Paz", Customers, Limit "Ana" (Just 0), Limit "Ana" Nothing
+    ]
+
+-- A product sold by the kilo is given with ` kg` after its price (and tax); the waiting orders are a list of their own.
+readsKilosAndWaiting :: Property
+readsKilosAndWaiting =
+  map readCommand
+    [ "product A B 1.00 kg", "product A B 1.00 10% kg", "product A B 1.00 0% kg", "receive A 1.25", "orders waiting"
+    ]
+  === map Just
+    [ Define "A" "B" 100 0 True, Define "A" "B" 100 10 True, Define "A" "B" 100 0 True, Receive "A" 1250 Nothing
+    , ListOrders (Just Waiting)
+    ]

@@ -1,0 +1,32 @@
+diff -ru right/p1/Batch.hgo p1-E4/Batch.hgo
+--- right/p1/Batch.hgo	2026-12-22 13:50:50.041888579 -0300
++++ p1-E4/Batch.hgo	2026-12-22 14:05:19.581612334 -0300
+@@ -4,7 +4,6 @@
+ import Control.Concurrent
+ import Control.Concurrent.Async
+ import Control.Concurrent.Channel
+-import Control.Exception (bracket_)
+ import Data.List (sortOn)
+ import qualified Data.Map as Map
+ import Data.Map (Map)
+@@ -27,13 +26,16 @@
+ runFiles files = do
+   tally <- newMVar Map.empty
+   running <- newChannel atOnce
+-  outcomes <- forConcurrently files (\file -> bracket_ (send running ()) (receive running) (runFile tally file))
++  scripts <- forM files (\file -> send running () >> async (runFile tally running file))
++  outcomes <- mapM wait scripts
+   summary (zip files outcomes) <$> readMVar tally
+ 
+-runFile :: MVar Tally -> String -> IO Outcome
+-runFile tally file = readFile file >>= \case
++runFile :: MVar Tally -> Channel () -> String -> IO Outcome
++runFile tally running file = readFile file >>= \case
+   Left _ -> pure Unreadable
+-  Right script -> runScript tally script
++  Right script -> do
++    outcome <- runScript tally script
++    outcome <$ receive running
+ 
+ runScript :: MVar Tally -> String -> IO Outcome
+ runScript tally script = do

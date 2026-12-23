@@ -1,0 +1,9 @@
+-- An amount that is taken from several places, one after another.
+module Spend (spend) where
+
+-- An amount, used up in order, with no more in each than its most.
+spend :: Int -> [Int] -> [Int]
+spend _ [] = []
+spend left (most : rest) = used : spend (left - used) rest
+  where
+    used = min left most

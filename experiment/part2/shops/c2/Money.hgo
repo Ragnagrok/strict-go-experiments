@@ -1,0 +1,54 @@
+-- Amounts of money, as a whole number of cents, and parts of them.
+module Money (Money (..), Percent (..), readMoney, showMoney, plus, minus, total, readPercent, showPercent, percentOf, share) where
+
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Text.Read (readMaybe)
+
+newtype Money = Money {cents :: Int}
+  deriving (Eq, Ord, Show)
+
+-- A whole number, from 0 to 100.
+newtype Percent = Percent {hundredths :: Int}
+  deriving (Eq, Ord, Show)
+
+-- One to seven digits with no 0 at the start, but for a 0 alone, a point, and two digits.
+readMoney :: String -> Maybe Money
+readMoney text = case S.splitOn "." text of
+  [whole, part]
+    | S.all isDigit (whole ++ part),
+      S.length whole >= 1,
+      S.length whole <= 7,
+      whole == "0" || not (S.isPrefixOf "0" whole),
+      S.length part == 2 ->
+        Money <$> readMaybe (whole ++ part)
+  _ -> Nothing
+
+showMoney :: Money -> String
+showMoney money = show (div money.cents 100) ++ "." ++ S.justifyRight 2 '0' (show (mod money.cents 100))
+
+plus, minus :: Money -> Money -> Money
+plus a b = Money (a.cents + b.cents)
+minus a b = Money (a.cents - b.cents)
+
+total :: [Money] -> Money
+total amounts = Money (sum (map (.cents) amounts))
+
+-- From 0% to 100%, with no 0 at the start but for 0%.
+readPercent :: String -> Maybe Percent
+readPercent text = do
+  digits <- S.stripSuffix "%" text
+  if S.length digits >= 1 && S.length digits <= 3 && S.all isDigit digits && (digits == "0" || not (S.isPrefixOf "0" digits))
+    then readMaybe digits >>= \n -> if n <= 100 then Just (Percent n) else Nothing
+    else Nothing
+
+showPercent :: Percent -> String
+showPercent percent = show percent.hundredths ++ "%"
+
+percentOf :: Percent -> Money -> Money
+percentOf percent = share percent.hundredths 100
+
+-- What some of so many equal parts of an amount are: share 2 3 is two thirds of it. Rounded to the cent, and half a cent up.
+-- The amount is not negative, and by many parts it may not fit in an Int before it is divided.
+share :: Int -> Int -> Money -> Money
+share some parts amount = Money (fromInteger (div (2 * toInteger amount.cents * toInteger some + toInteger parts) (2 * toInteger parts)))

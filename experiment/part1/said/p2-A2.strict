@@ -1,0 +1,1 @@
+internal/shop/accounts.go:28:7: [nil] a key that is not there gives a nil: write v, ok := m[k], and look at ok

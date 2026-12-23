@@ -1,0 +1,17 @@
+purchase 1
+order 1
+parcel 1 from MAIN: 2.5 kg APPLE, 1 PEN
+refund 0.83
+APPLE 2 kg 3.30
+PEN 1 2.00
+total 5.30
+APPLE 2 kg sold for 3.00, cost 1.60, margin 1.40
+PEN 1 sold for 2.00, cost unknown
+APPLE 2 kg 1.60
+PEN 4 unknown
+total 1.60, without 1
+0% 2.00 0.00
+10% 3.75 0.38
+APPLE 2 kg free, 6 kg coming, minimum 20 kg
+Ana 1 orders, 0 open, owes 5.30
+error: bad command

@@ -1,0 +1,13 @@
+product PEN "Blue pen" 2.00
+receive PEN 20
+order Ana
+add 1 PEN 5
+limit Ana 9.00
+place 1
+limit Ana none
+place 1
+balance Ana
+pay Ana 12.00
+customers
+pay Bo 1.00
+balance Bo

@@ -1,0 +1,68 @@
+-- The commands of docs/stock.md.
+module Commands.Warehouses (addWarehouse, receive, move, setMinimum, stockLines, historyLines) where
+
+import Commands.Checks
+import Commands.Problem
+import qualified Data.Map as Map
+import Shop.Amounts
+import Shop.Names
+import Shop.State
+import qualified Shop.Stock as Stock
+import Shop.Stock (Movement (..), Reason (..), Shelf (..))
+
+addWarehouse :: Warehouse -> Shop -> Outcome
+addWarehouse warehouse shop = do
+  notElem warehouse shop.warehouses `orElse` WarehouseExists warehouse
+  silently shop {warehouses = shop.warehouses ++ [warehouse]}
+
+receive :: Sku -> Quantity -> Warehouse -> Shop -> Outcome
+receive sku quantity warehouse shop = do
+  p <- findProduct shop sku
+  checkWarehouse shop warehouse
+  fits sku p.measure quantity
+  silently (onStock sku (Stock.enter ByReceive quantity warehouse) shop)
+
+move :: Sku -> Quantity -> Warehouse -> Warehouse -> Shop -> Outcome
+move sku quantity from to shop = do
+  p <- findProduct shop sku
+  mapM_ (checkWarehouse shop) [from, to]
+  fits sku p.measure quantity
+  Stock.free (Stock.shelfOf from p.stock) >= quantity `orElse` NotEnoughIn sku from
+  silently (onStock sku (Stock.move quantity from to) shop)
+
+setMinimum :: Sku -> Maybe Quantity -> Shop -> Outcome
+setMinimum sku minimum shop = do
+  p <- findProduct shop sku
+  forM_ minimum (fits sku p.measure)
+  silently (putProduct sku p {minimum} shop)
+
+stockLines :: Shop -> [String]
+stockLines shop = concatMap (uncurry productLines) (Map.toList shop.products)
+  where
+    productLines sku p =
+      shelfLine p sku.text (Stock.total p.stock)
+        : [ shelfLine p ("  " ++ w.text) shelf
+          | several
+          , w <- shop.warehouses
+          , let shelf = Stock.shelfOf w p.stock
+          , shelf.held > 0
+          ]
+    several = length shop.warehouses > 1
+
+shelfLine :: Product -> String -> Shelf -> String
+shelfLine p label shelf = label ++ " " ++ writeQuantity p.measure shelf.held ++ kept
+  where
+    kept = if shelf.reserved > 0 then " (" ++ writeQuantity p.measure shelf.reserved ++ " reserved)" else ""
+
+historyLines :: Sku -> Shop -> Either Problem [String]
+historyLines sku shop = do
+  p <- findProduct shop sku
+  Right [unwords [writeChange p.measure m.change, m.warehouse.text, writeReason m.reason] | m <- Stock.history p.stock]
+
+writeReason :: Reason -> String
+writeReason = \case
+  ByReceive -> "receive"
+  ByArrive purchase -> "arrive " ++ show purchase.number
+  ByMove -> "move"
+  ByShip order -> "ship " ++ show order.number
+  ByReturn order -> "return " ++ show order.number

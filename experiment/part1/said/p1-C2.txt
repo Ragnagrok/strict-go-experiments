@@ -1,0 +1,17 @@
+./Command.hgo:55:61: in readCommand: type mismatch: expected Quantity, got Maybe Quantity
+   |
+55 |   [Plain "add", o, s, q] -> Add <$> orderId o <*> sku s <*> pure (quantity q)
+   |                                                             ^^^^
+
+This is the right side of <*>:
+
+    (<*>) :: Applicative f => f (a -> b) -> f a -> f b
+
+The whole types:
+
+    expected: Maybe Quantity
+         got: Maybe (Maybe Quantity)
+
+Hint: a Maybe Quantity is not a Quantity: in Hago head, last, (!!), lookup, read, maximum
+and digitToInt give a Maybe, which is Nothing when there is no value. Match it with case,
+or give a default with fromMaybe.

@@ -1,0 +1,278 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/args.go new/internal/script/args.go
+--- base/a/internal/script/args.go	2026-12-22 17:32:17.832253636 -0300
++++ new/internal/script/args.go	2026-12-22 17:49:57.775956058 -0300
+@@ -112,6 +112,16 @@
+ // price reads an AMOUNT above 0.00.
+ func (a *args) price() shop.Money { return positive(a, a.amount()) }
+ 
++// costOrUnknown reads a COST, or the word unknown, for a cost that is not known
++// yet: it is then nil.
++func (a *args) costOrUnknown() *shop.Money {
++	if a.skip("unknown") {
++		return nil
++	}
++	cost := a.price()
++	return &cost
++}
++
+ func (a *args) percent() shop.Percent {
+ 	return shop.Percent(number(a.match(rateForm)[1]))
+ }
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/command.go new/internal/script/command.go
+--- base/a/internal/script/command.go	2026-12-22 17:33:02.051395293 -0300
++++ new/internal/script/command.go	2026-12-22 17:49:57.776004443 -0300
+@@ -77,6 +77,7 @@
+ 	"buy":      readBuy,
+ 	"arrive":   readArrive,
+ 	"drop":     readDrop,
++	"cost":     readCost,
+ }
+ 
+ // asking has the commands that only ask.
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/cost_test.go new/internal/script/cost_test.go
+--- base/a/internal/script/cost_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/cost_test.go	2026-12-22 17:50:42.001623069 -0300
+@@ -0,0 +1,127 @@
++package script
++
++import (
++	"strings"
++	"testing"
++)
++
++// A cost may be unknown when a purchase is asked for, and is said later with
++// cost. The cost of a product is that of the purchase that last had some arrive,
++// so it is unknown while that one's is.
++func TestCostLater(t *testing.T) {
++	const script = `product APPLE "Red apple" 1.50 kg
++product PEN "Blue pen" 2.00
++supplier Acme
++warehouse SOUTH
++buy Acme APPLE 10 unknown
++buy Acme PEN 5 unknown SOUTH
++buy Acme PEN 3 1.10
++purchases
++arrive 1 4
++receive PEN 1
++purchases
++report value
++report margin
++cost 1 0.80
++purchases
++report value
++cost 2 1.00
++report value
++arrive 2 2
++report value
++cost 3 0.50
++cost 9 0.50
++cost 1 0.00
++cost 1 unknown
++cost 1
++cost 1 0.80 extra
++purchases asked
++arrive 3
++cost 2 9.00
++report value
++order Ana
++add 1 PEN 2
++place 1
++ship 1
++report margin
++report value
++report customers
++purchases
++`
++	const want = `purchase 1
++purchase 2
++purchase 3
++1 Acme asked 10 kg APPLE at unknown
++2 Acme asked 5 PEN at unknown
++3 Acme asked 3 PEN at 1.10
++1 Acme arriving 10 kg APPLE at unknown (4 kg arrived)
++2 Acme asked 5 PEN at unknown
++3 Acme asked 3 PEN at 1.10
++APPLE 4 kg unknown
++PEN 1 unknown
++total 0.00, without 2
++1 Acme arriving 10 kg APPLE at 0.80 (4 kg arrived)
++2 Acme asked 5 PEN at unknown
++3 Acme asked 3 PEN at 1.10
++APPLE 4 kg 3.20
++PEN 1 unknown
++total 3.20, without 1
++APPLE 4 kg 3.20
++PEN 1 unknown
++total 3.20, without 1
++APPLE 4 kg 3.20
++PEN 3 3.00
++total 6.20
++error: no purchase 9
++error: bad command
++error: bad command
++error: bad command
++error: bad command
++3 Acme asked 3 PEN at 0.50
++APPLE 4 kg 3.20
++PEN 6 3.00
++total 6.20
++order 1
++parcel 1 from MAIN: 2 PEN
++PEN 2 sold for 4.00, cost 1.00, margin 3.00
++APPLE 4 kg 3.20
++PEN 4 2.00
++total 5.20
++Ana 1 orders, 0 open, owes 4.00
++1 Acme arriving 10 kg APPLE at 0.80 (4 kg arrived)
++2 Acme arriving 5 PEN at 9.00 (2 arrived)
++3 Acme arrived 3 PEN at 0.50
++`
++	var got strings.Builder
++	if err := Print(strings.NewReader(script), &got); err != nil {
++		t.Fatal(err)
++	}
++	if got.String() != want {
++		t.Errorf("got:\n%s\nwant:\n%s", got.String(), want)
++	}
++}
++
++func TestCostForms(t *testing.T) {
++	for _, c := range []struct{ name, input, want string }{
++		{"the example", "supplier Acme\nproduct APPLE Apple 1.50 kg\nbuy Acme APPLE 10 unknown\npurchases asked\n",
++			"purchase 1\n1 Acme asked 10 kg APPLE at unknown\n"},
++		{"unknown with a warehouse", "supplier Acme\nproduct APPLE Apple 1.50 kg\nwarehouse SOUTH\nbuy Acme APPLE 10 unknown SOUTH\n",
++			"purchase 1\n"},
++		{"unknown is a word of its own", "supplier Acme\nproduct APPLE Apple 1.50 kg\nbuy Acme APPLE 10 \"unknown\"\nbuy Acme APPLE 10 Unknown\n",
++			"error: bad command\nerror: bad command\n"},
++		{"what is wrong with cost", "product PEN Pen 2.00\nsupplier Acme\nbuy Acme PEN 1 unknown\ncost 1 0.00\ncost 1 unknown\ncost 1\ncost 1 2\ncost 2 1.00\ncost x 1.00\n",
++			"purchase 1\nerror: bad command\nerror: bad command\nerror: bad command\nerror: bad command\nerror: no purchase 2\nerror: bad command\n"},
++		{"a cost that is not known, and one that is", "product PEN Pen 2.00\nsupplier Acme\nbuy Acme PEN 4 1.10\narrive 1 1\nreport value\ncost 1 2.50\nreport value\n",
++			"purchase 1\nPEN 1 1.10\ntotal 1.10\nPEN 1 2.50\ntotal 2.50\n"},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			var got strings.Builder
++			if err := Print(strings.NewReader(c.input), &got); err != nil {
++				t.Fatal(err)
++			}
++			if got.String() != c.want {
++				t.Errorf("got:\n%s\nwant:\n%s", got.String(), c.want)
++			}
++		})
++	}
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/purchases.go new/internal/script/purchases.go
+--- base/a/internal/script/purchases.go	2026-12-22 17:32:17.852248913 -0300
++++ new/internal/script/purchases.go	2026-12-22 17:49:57.775986825 -0300
+@@ -12,13 +12,18 @@
+ }
+ 
+ func readBuy(a *args) action {
+-	supplier, sku, qty, cost, w := a.name(), a.sku(), a.qty(), a.price(), a.warehouseOrMain()
++	supplier, sku, qty, cost, w := a.name(), a.sku(), a.qty(), a.costOrUnknown(), a.warehouseOrMain()
+ 	return func(s *shop.Shop) ([]string, error) {
+ 		n, err := s.Buy(supplier, sku, qty, cost, w)
+ 		return []string{fmt.Sprintf("purchase %d", n)}, err
+ 	}
+ }
+ 
++func readCost(a *args) action {
++	n, cost := a.purchase(), a.price()
++	return silent(func(s *shop.Shop) error { return s.SetCost(n, cost) })
++}
++
+ func readArrive(a *args) action {
+ 	n := a.purchase()
+ 	if !a.more() {
+@@ -53,7 +58,7 @@
+ }
+ 
+ func purchaseLine(p shop.PurchaseSummary) string {
+-	line := fmt.Sprintf("%d %s %s %s at %s", p.Number, p.Supplier, p.State, p.Asked, p.Cost)
++	line := fmt.Sprintf("%d %s %s %s at %s", p.Number, p.Supplier, p.State, p.Asked, known(p.Cost))
+ 	if p.State == shop.Arriving {
+ 		line += fmt.Sprintf(" (%s arrived)", p.Arrived.Amount())
+ 	}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/product.go new/internal/shop/product.go
+--- base/a/internal/shop/product.go	2026-12-22 17:30:24.346910928 -0300
++++ new/internal/shop/product.go	2026-12-22 17:49:57.775824123 -0300
+@@ -14,7 +14,7 @@
+ 	tax     Percent
+ 	bulk    map[Qty]Money // the price from each quantity on
+ 	minimum Qty           // the least that the shop wants to have; 0 if it does not say
+-	cost    *Money        // of each, in the purchase that last arrived; nil if none has
++	source  *purchase     // the purchase that last had some arrive; nil if none did
+ 	levels  map[WarehouseName]Level
+ 	history []Movement
+ }
+@@ -53,10 +53,10 @@
+ 
+ // costOf is what the shop paid for a quantity, or nil if that is not known.
+ func (p *product) costOf(qty Qty) *Money {
+-	if p.cost == nil {
++	if p.source == nil || p.source.cost == nil {
+ 		return nil
+ 	}
+-	return new(qty.cost(*p.cost))
++	return new(qty.cost(*p.source.cost))
+ }
+ 
+ func (p *product) soldBy() error {
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/purchase.go new/internal/shop/purchase.go
+--- base/a/internal/shop/purchase.go	2026-12-22 17:30:24.351910944 -0300
++++ new/internal/shop/purchase.go	2026-12-22 17:50:06.913751691 -0300
+@@ -23,8 +23,8 @@
+ 	supplier string
+ 	product  *product
+ 	qty      Qty
+-	arrived  Qty // part of qty
+-	cost     Money
++	arrived  Qty    // part of qty
++	cost     *Money // of each; nil if the supplier has not said yet
+ 	to       WarehouseName
+ 	state    PurchaseState
+ }
+@@ -55,8 +55,8 @@
+ }
+ 
+ // Buy asks a supplier for some of a product, at a cost for each, to come to a
+-// warehouse.
+-func (s *Shop) Buy(supplierName string, sku SKU, qty Qty, cost Money, to WarehouseName) (PurchaseNumber, error) {
++// warehouse. A nil cost is one that is not known yet; [Shop.SetCost] says it.
++func (s *Shop) Buy(supplierName string, sku SKU, qty Qty, cost *Money, to WarehouseName) (PurchaseNumber, error) {
+ 	if _, err := find(s.suppliers, "supplier", supplierName); err != nil {
+ 		return 0, err
+ 	}
+@@ -114,11 +114,23 @@
+ 	if p.arrived == p.qty {
+ 		p.state = Arrived
+ 	}
+-	p.product.cost = &p.cost
++	p.product.source = p
+ 	p.product.change(p.to, qty, Cause{"arrive", int(p.number)})
+ 	return s.placeWaiting()
+ }
+ 
++// SetCost says what a purchase cost, or puts right what was said before. Whatever
++// the state of the purchase, it is from then on as if it had been bought at that
++// cost.
++func (s *Shop) SetCost(n PurchaseNumber, cost Money) error {
++	p, err := s.purchase(n)
++	if err != nil {
++		return err
++	}
++	p.cost = &cost
++	return nil
++}
++
+ // Drop ends a purchase, which is then only for what has arrived.
+ func (s *Shop) Drop(n PurchaseNumber) error {
+ 	p, err := s.purchase(n)
+@@ -144,7 +156,7 @@
+ 	State    PurchaseState
+ 	Asked    Goods
+ 	Arrived  Goods
+-	Cost     Money // of each
++	Cost     *Money // of each; nil if not known
+ }
+ 
+ // Purchases are all the purchases, by number.

@@ -1,0 +1,21 @@
+product APPLE "Red apple" 1.50 10% kg
+product PEN "Blue pen" 2.00
+supplier Acme
+buy Acme APPLE 10 0.80
+arrive 1 4
+receive PEN 5
+minimum APPLE 20
+minimum PEN 2
+order Ana
+add 1 APPLE 2.5
+add 1 PEN 1
+place 1
+ship 1
+return 1 APPLE 0.5
+report sales
+report margin
+report value
+report taxes
+report short
+report customers
+report foo

@@ -1,0 +1,58 @@
+-- How an order gets what it asks for: at once, or when there is enough.
+module Commands.Reserving (reserveOrQueue, placeWaiting) where
+
+import qualified Data.Map as Map
+import qualified Data.Sequence as Seq
+import qualified Data.Set as Set
+import Shop.Billing
+import Shop.Names
+import Shop.Order
+import Shop.State
+import qualified Shop.Stock as Stock
+
+-- Reserves all that the bill of an order has or, if there is not enough, leaves it waiting.
+reserveOrQueue :: OrderId -> Order -> Bill -> Shop -> (Shop, [String])
+reserveOrQueue n order bill shop = case reserve n order bill shop of
+  Right placed -> (placed, [])
+  Left sku ->
+    ( (putOrder n order {phase = Queued bill} shop) {queue = shop.queue Seq.|> n}
+    , ["order " ++ show n.number ++ " waits for " ++ sku.text]
+    )
+
+-- The shop with all of the bill reserved, or the first product of which there is not enough.
+reserve :: OrderId -> Order -> Bill -> Shop -> Either Sku Shop
+reserve n order bill shop = do
+  pending <- concat <$> traverse (loadsFor . (.item)) bill.lines
+  let dispatch = Dispatch {pending, parcels = [], returns = Map.empty}
+      placed = putOrder n order {phase = Active bill dispatch} shop
+  Right (foldl' (\s (w, load) -> onStock load.sku (Stock.reserve load.quantity w) s) placed pending)
+  where
+    loadsFor item = case Map.lookup item.sku shop.products >>= Stock.allocate shop.warehouses item.quantity . (.stock) of
+      Nothing -> Left item.sku
+      Just found -> Right [(w, Load {sku = item.sku, measure = item.measure, quantity}) | (w, quantity) <- found]
+
+-- Places those that wait and for which there is now enough, from the first, and says which. Only one that wants something of
+-- which there is more free can be, as there was not enough for any when they were last looked at.
+placeWaiting :: Shop -> (Shop, [String])
+placeWaiting shop
+  | Set.null shop.freed = (shop, [])
+  | otherwise = procedure
+    var after = shop {freed = Set.empty}
+    var placed = []
+    for n in shop.queue do
+      case reserveFreed shop.freed n after of
+        Nothing -> continue
+        Just next -> do
+          after := next
+          placed := n : placed
+    if null placed then return (after, [])
+    let gone = Set.fromList placed
+    (after {queue = Seq.filter (`Set.notMember` gone) shop.queue}, ["order " ++ show n.number ++ " placed" | n <- reverse placed])
+
+-- Nothing if the order wants none of what was freed, or there is still not enough for it.
+reserveFreed :: Set.Set Sku -> OrderId -> Shop -> Maybe Shop
+reserveFreed freed n shop = do
+  order <- Map.lookup n shop.orders
+  case order.phase of
+    Queued bill | any (\l -> Set.member l.item.sku freed) bill.lines -> either (const Nothing) Just (reserve n order bill shop)
+    _ -> Nothing

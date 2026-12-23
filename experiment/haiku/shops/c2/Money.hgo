@@ -1,0 +1,52 @@
+-- Amounts of money as the spec writes them (1.50, 0.05, 1200.00), kept as whole cents; quantities (2, 2.5, 0.125) kept as
+-- thousandths; and percents (10%).
+module Money (parseAmount, parsePercent, parseQuantity, showCents, showQuantity, digitsValue) where
+
+import Data.Char (isDigit, ord)
+import qualified Data.String as S
+import Model (Cents)
+
+-- The cents of an AMOUNT, or Nothing for text that is not one. 0.00 is an amount too: the caller refuses it.
+parseAmount :: String -> Maybe Cents
+parseAmount s = case S.splitOn "." s of
+  [whole, frac] | wholeOk whole && fracOk frac -> Just (digitsValue whole * 100 + digitsValue frac)
+  _ -> Nothing
+  where
+    wholeOk w = S.length w <= 7 && S.all isDigit w && (w == "0" || (not (S.null w) && S.take 1 w /= "0"))
+    fracOk f = S.length f == 2 && S.all isDigit f
+
+-- The thousandths of a QTY, as in 3, 2.5 or 0.125: one to six digits before the point, which do not start with 0 unless
+-- they are just a 0, and then, if there is a point, one to three digits after it. Above 0, or Nothing.
+parseQuantity :: String -> Maybe Integer
+parseQuantity s = case S.splitOn "." s of
+  [whole] | wholeOk whole -> positive (digitsValue whole * 1000)
+  [whole, frac] | wholeOk whole && fracOk frac -> positive (digitsValue whole * 1000 + digitsValue frac * 10 ^ (3 - S.length frac))
+  _ -> Nothing
+  where
+    wholeOk w = S.length w >= 1 && S.length w <= 6 && S.all isDigit w && (w == "0" || S.take 1 w /= "0")
+    fracOk f = S.length f >= 1 && S.length f <= 3 && S.all isDigit f
+    positive n = if n > 0 then Just n else Nothing
+
+-- The number of a PERCENT, as in 0%, 7% or 100%: a whole number from 0 to 100, with no 0 at the start but for 0%.
+parsePercent :: String -> Maybe Integer
+parsePercent s = case S.stripSuffix "%" s of
+  Just d | ok d -> Just (digitsValue d)
+  _ -> Nothing
+  where
+    ok d = not (S.null d) && S.length d <= 3 && S.all isDigit d && (d == "0" || S.take 1 d /= "0") && digitsValue d <= 100
+
+-- Two digits after the point, always: 5 is 0.05, 150 is 1.50.
+showCents :: Cents -> String
+showCents c = show (c `div` 100) ++ "." ++ twoDigits (c `mod` 100)
+  where
+    twoDigits n = if n < 10 then "0" ++ show n else show n
+
+-- A quantity in thousandths as the spec writes it: 2, 2.5, 0.125, with no zeros after the point that say nothing.
+showQuantity :: Integer -> String
+showQuantity q = case q `mod` 1000 of
+  0 -> show (q `div` 1000)
+  f -> show (q `div` 1000) ++ "." ++ S.dropWhileEnd (== '0') (S.justifyRight 3 '0' (show f))
+
+-- The number that a string of digits stands for. Only call it on digits.
+digitsValue :: String -> Integer
+digitsValue = foldl (\acc c -> acc * 10 + toInteger (ord c - ord '0')) 0 . S.unpack

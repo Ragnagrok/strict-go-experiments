@@ -1,0 +1,253 @@
+-- What each command does to the shop, and what it answers.
+module Perform (perform) where
+
+import Amounts
+import Billing
+import Command
+import Data.List (find, partition)
+import qualified Data.Map as Map
+import qualified Data.Set as Set
+import Names
+import Order
+import Problem
+import Report
+import Shop
+import qualified Stock
+
+-- The errors of a command are tried in the order of its lines here; one that fails gives no new shop.
+perform :: Shop -> Command -> Either Problem (Shop, [String])
+perform shop = \case
+  SetProduct sku name price rate measure -> do
+    p <- case Map.lookup sku shop.products of
+      Nothing -> Right (Product {name, price, rate, measure, bulk = Map.empty, shelves = Map.empty})
+      Just old -> old {name, price, rate} <$ (old.measure == measure `orElse` SoldAs sku old.measure)
+    silently (putProduct sku p shop)
+  SetBulk sku quantity price -> do
+    p <- findProduct shop sku
+    fits sku p.measure quantity
+    silently (putProduct sku p {bulk = Map.insert quantity price p.bulk} shop)
+  SetCode name discount skus -> do
+    mapM_ (findProduct shop) skus
+    silently shop {codes = Map.insert name (Code {name, discount, products = Set.fromList skus}) shop.codes}
+  AddWarehouse warehouse -> do
+    notElem warehouse shop.warehouses `orElse` WarehouseExists warehouse
+    silently shop {warehouses = shop.warehouses ++ [warehouse]}
+  Receive sku quantity warehouse -> do
+    p <- findProduct shop sku
+    checkWarehouse shop warehouse
+    fits sku p.measure quantity
+    Right (placeQueued (onShelves sku (Stock.arrive quantity warehouse) shop))
+  Move sku quantity from to -> do
+    p <- findProduct shop sku
+    mapM_ (checkWarehouse shop) [from, to]
+    fits sku p.measure quantity
+    Stock.free from p.shelves >= quantity `orElse` NotEnoughIn sku from
+    silently (onShelves sku (Stock.move quantity from to) shop)
+  ShowStock -> Right (shop, stockLines shop)
+  NewOrder customer -> Right (newOrder shop customer)
+  Add n sku quantity -> do
+    order <- findOrder shop n
+    p <- findProduct shop sku
+    fits sku p.measure quantity
+    basket <- openBasket n order
+    silently (setPhase n order (Open (addItem sku quantity basket)) shop)
+  Remove n sku -> do
+    order <- findOrder shop n
+    basket <- openBasket n order
+    any ((== sku) . fst) basket.wanted `orElse` OrderLacks n sku
+    silently (setPhase n order (Open basket {wanted = filter ((/= sku) . fst) basket.wanted}) shop)
+  UseCode n code -> do
+    order <- findOrder shop n
+    forM_ code (\c -> Map.member c shop.codes `orElse` NoCode c)
+    basket <- openBasket n order
+    silently (setPhase n order (Open basket {code}) shop)
+  Place n -> do
+    order <- findOrder shop n
+    basket <- openBasket n order
+    not (null basket.wanted) `orElse` OrderIsEmpty n
+    let bill = billOf shop order
+    withinLimit shop order.customer bill
+    Right (placeOrQueue n order bill shop)
+  Ship n from -> do
+    order <- findOrder shop n
+    mapM_ (checkWarehouse shop) from
+    (bill, dispatch) <- toSend n order
+    forM_ from (\w -> any ((== w) . fst) dispatch.pending `orElse` NothingIn n w)
+    Right (ship n order bill dispatch (maybe shop.warehouses pure from) shop)
+  Cancel n -> do
+    order <- findOrder shop n
+    placeQueued <$> cancel n order shop
+  Return n sku quantity warehouse -> do
+    order <- findOrder shop n
+    checkWarehouse shop warehouse
+    (bill, dispatch) <- sent n order
+    line <- find ((== sku) . (.item.sku)) bill.lines `orFail` OrderLacks n sku
+    fits sku line.item.measure quantity
+    let before = Map.findWithDefault (Returned {quantity = 0, refunded = 0}) sku dispatch.returns
+        back = before.quantity + quantity
+        refunded = portion (paidFor line) back line.item.quantity
+    back <= sentOf dispatch sku `orElse` NotEnoughSent sku
+    let returns = Map.insert sku (Returned {quantity = back, refunded}) dispatch.returns
+        (after, said) =
+          placeQueued
+            (onShelves sku (Stock.arrive quantity warehouse) (setPhase n order (Active bill dispatch {returns}) shop))
+    Right (after, ("refund " ++ writeMoney (refunded - before.refunded)) : said)
+  ShowOrder n -> do
+    order <- findOrder shop n
+    Right (shop, orderLines shop n order)
+  ListOrders only -> Right (shop, orderList shop only)
+  Pay customer money -> do
+    account <- findAccount shop customer
+    silently (putAccount customer account {paid = account.paid + money} shop)
+  SetLimit customer limit -> do
+    account <- findAccount shop customer
+    silently (putAccount customer account {limit} shop)
+  ShowBalance customer -> do
+    account <- findAccount shop customer
+    Right (shop, [balanceLine shop customer account])
+  ListCustomers -> Right (shop, customerLines shop)
+
+silently :: Shop -> Either Problem (Shop, [String])
+silently shop = Right (shop, [])
+
+-- What can go wrong ----------------------------------------------------------
+
+infix 1 `orElse`, `orFail`
+
+orElse :: Bool -> Problem -> Either Problem ()
+orElse holds problem = if holds then Right () else Left problem
+
+orFail :: Maybe a -> Problem -> Either Problem a
+orFail found problem = maybe (Left problem) Right found
+
+findProduct :: Shop -> Sku -> Either Problem Product
+findProduct shop sku = Map.lookup sku shop.products `orFail` NoProduct sku
+
+findOrder :: Shop -> OrderId -> Either Problem Order
+findOrder shop n = Map.lookup n shop.orders `orFail` NoOrder n
+
+findAccount :: Shop -> Customer -> Either Problem Account
+findAccount shop customer = Map.lookup customer shop.accounts `orFail` NoCustomer customer
+
+checkWarehouse :: Shop -> Warehouse -> Either Problem ()
+checkWarehouse shop warehouse = elem warehouse shop.warehouses `orElse` NoWarehouse warehouse
+
+-- Only what is sold by the kilo has decimals.
+fits :: Sku -> Measure -> Quantity -> Either Problem ()
+fits sku measure quantity = measure == ByKilo || isWhole quantity `orElse` SoldAs sku ByUnit
+
+wrongStage :: OrderId -> Order -> Problem
+wrongStage n order = OrderIs n (stage order)
+
+openBasket :: OrderId -> Order -> Either Problem Basket
+openBasket n order = case order.phase of
+  Open basket -> Right basket
+  _ -> Left (wrongStage n order)
+
+-- An order with something that has not left.
+toSend :: OrderId -> Order -> Either Problem (Bill, Dispatch)
+toSend n order = case order.phase of
+  Active bill dispatch | not (null dispatch.pending) -> Right (bill, dispatch)
+  _ -> Left (wrongStage n order)
+
+-- An order with something that has left.
+sent :: OrderId -> Order -> Either Problem (Bill, Dispatch)
+sent n order = case order.phase of
+  Active bill dispatch | not (null dispatch.parcels) -> Right (bill, dispatch)
+  _ -> Left (wrongStage n order)
+
+withinLimit :: Shop -> Customer -> Bill -> Either Problem ()
+withinLimit shop customer bill = do
+  account <- findAccount shop customer
+  let debt = owes shop account + total bill
+  forM_ account.limit (\limit -> debt <= limit `orElse` OverLimit customer debt limit)
+
+-- Changes to the shop --------------------------------------------------------
+
+putProduct :: Sku -> Product -> Shop -> Shop
+putProduct sku p shop = shop {products = Map.insert sku p shop.products}
+
+putAccount :: Customer -> Account -> Shop -> Shop
+putAccount customer account shop = shop {accounts = Map.insert customer account shop.accounts}
+
+setPhase :: OrderId -> Order -> Phase -> Shop -> Shop
+setPhase n order phase shop = shop {orders = Map.insert n order {phase} shop.orders}
+
+onShelves :: Sku -> (Stock.Shelves -> Stock.Shelves) -> Shop -> Shop
+onShelves sku f shop = shop {products = Map.adjust (\p -> p {shelves = f p.shelves}) sku shop.products}
+
+-- The same change for each load, where it is.
+onLoads :: (Quantity -> Warehouse -> Stock.Shelves -> Stock.Shelves) -> [(Warehouse, Load)] -> Shop -> Shop
+onLoads f loads shop = foldl' (\s (w, load) -> onShelves load.sku (f load.quantity w) s) shop loads
+
+newOrder :: Shop -> Customer -> (Shop, [String])
+newOrder shop customer = (putAccount customer account {orders = n : account.orders} numbered, ["order " ++ show n])
+  where
+    n = Map.size shop.orders + 1
+    account = Map.findWithDefault (Account {orders = [], paid = 0, limit = Nothing}) customer shop.accounts
+    numbered = shop {orders = Map.insert n (Order {customer, phase = Open (Basket {wanted = [], code = Nothing})}) shop.orders}
+
+placeOrQueue :: OrderId -> Order -> Bill -> Shop -> (Shop, [String])
+placeOrQueue n order bill shop = case place n order bill shop of
+  Right placed -> (placed, [])
+  Left sku ->
+    ( (setPhase n order (Queued bill) shop) {queue = shop.queue ++ [n]}
+    , ["order " ++ show n ++ " waits for " ++ sku.text]
+    )
+
+-- Reserves all that the bill has, or says the first product of which there is not enough.
+place :: OrderId -> Order -> Bill -> Shop -> Either Sku Shop
+place n order bill shop = do
+  pending <- concat <$> traverse (loadsFor . (.item)) bill.lines
+  let dispatch = Dispatch {pending, parcels = [], returns = Map.empty}
+  Right (onLoads Stock.reserve pending (setPhase n order (Active bill dispatch) shop))
+  where
+    loadsFor item = case Map.lookup item.sku shop.products >>= Stock.allocate shop.warehouses item.quantity . (.shelves) of
+      Nothing -> Left item.sku
+      Just found -> Right [(w, Load {sku = item.sku, measure = item.measure, quantity}) | (w, quantity) <- found]
+
+-- Places those that wait and for which there is now enough, from the first, and says which.
+placeQueued :: Shop -> (Shop, [String])
+placeQueued shop = procedure
+  var after = shop {queue = []}
+  var waiting = []
+  var said = []
+  for n in shop.queue do
+    case placeIfEnough n after of
+      Nothing -> waiting := n : waiting
+      Just placed -> do
+        after := placed
+        said := ("order " ++ show n ++ " placed") : said
+  (after {queue = reverse waiting}, reverse said)
+
+placeIfEnough :: OrderId -> Shop -> Maybe Shop
+placeIfEnough n shop = do
+  order <- Map.lookup n shop.orders
+  case order.phase of
+    Queued bill -> either (const Nothing) Just (place n order bill shop)
+    _ -> Nothing
+
+-- Sends what the order has reserved in these warehouses, a parcel from each that has some.
+ship :: OrderId -> Order -> Bill -> Dispatch -> [Warehouse] -> Shop -> (Shop, [String])
+ship n order bill dispatch from shop = (onLoads Stock.leave leaving (setPhase n order (Active bill after) shop), said)
+  where
+    (leaving, staying) = partition ((`elem` from) . fst) dispatch.pending
+    parcels = [Parcel {warehouse = w, loads} | w <- from, let loads = [load | (at, load) <- leaving, at == w], not (null loads)]
+    after = dispatch {pending = staying, parcels = dispatch.parcels ++ parcels}
+    said = zipWith parcelLine [length dispatch.parcels + 1 ..] parcels
+
+cancel :: OrderId -> Order -> Shop -> Either Problem Shop
+cancel n order shop = case (stage order, order.phase) of
+  (Sending, Active bill dispatch)
+    | not (Map.null dispatch.returns) -> Left (OrderHasReturns n)
+    | otherwise -> Right (stopSending bill dispatch)
+  (Placed, Active bill dispatch) -> Right (onLoads Stock.release dispatch.pending (setPhase n order (Dropped bill) shop))
+  (_, Queued bill) -> Right (setPhase n order (Dropped bill) shop) {queue = filter (/= n) shop.queue}
+  (_, Open _) -> Right (setPhase n order (Dropped (billOf shop order)) shop)
+  _ -> Left (wrongStage n order)
+  where
+    stopSending bill dispatch =
+      onLoads
+        Stock.release
+        dispatch.pending
+        (setPhase n order (Active (keeping (sentOf dispatch) bill) dispatch {pending = []}) shop)

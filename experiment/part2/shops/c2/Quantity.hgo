@@ -1,0 +1,45 @@
+-- How much there is of a product, to the thousandth, and how it is written.
+module Quantity (Quantity (..), Measure (..), isWhole, readQuantity, showQuantity) where
+
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Text.Read (readMaybe)
+
+newtype Quantity = Quantity {thousandths :: Int}
+  deriving (Eq, Ord, Show)
+
+-- What a product is sold by.
+data Measure = ByUnit | ByKilo
+  deriving (Eq, Show)
+
+-- A number like any other: 2 is two units, or two kilos. A product is cut to the thousandth.
+instance Num Quantity where
+  a + b = Quantity (a.thousandths + b.thousandths)
+  a - b = Quantity (a.thousandths - b.thousandths)
+  a * b = Quantity (div (a.thousandths * b.thousandths) 1000)
+  negate a = Quantity (negate a.thousandths)
+  fromInt n = Quantity (1000 * n)
+
+isWhole :: Quantity -> Bool
+isWhole quantity = mod quantity.thousandths 1000 == 0
+
+-- Above 0: one to six digits with no 0 at the start, but for a 0 alone, and maybe a point and one to three digits.
+readQuantity :: String -> Maybe Quantity
+readQuantity text = case S.splitOn "." text of
+  [whole] -> fromParts whole "0"
+  [whole, part] -> fromParts whole part
+  _ -> Nothing
+
+fromParts :: String -> String -> Maybe Quantity
+fromParts whole part
+  | S.all isDigit (whole ++ part), S.length whole >= 1, S.length whole <= 6, whole == "0" || not (S.isPrefixOf "0" whole),
+    S.length part >= 1, S.length part <= 3 =
+      readMaybe (whole ++ S.justifyLeft 3 '0' part) >>= \n -> if n > 0 then Just (Quantity n) else Nothing
+  | otherwise = Nothing
+
+-- With no decimals that say nothing, and the kilos with their kg.
+showQuantity :: Measure -> Quantity -> String
+showQuantity measure quantity = show whole ++ decimals ++ (if measure == ByKilo then " kg" else "")
+  where
+    (whole, rest) = divMod quantity.thousandths 1000
+    decimals = if rest == 0 then "" else "." ++ S.dropWhileEnd (== '0') (S.justifyRight 3 '0' (show rest))

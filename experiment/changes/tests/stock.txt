@@ -1,0 +1,14 @@
+product APPLE "Red apple" 1.50 10% kg
+product PEN "Blue pen" 2.00
+warehouse SOUTH
+warehouse SOUTH
+receive APPLE 6.5
+receive APPLE 2 SOUTH
+receive PEN 1.5
+receive PEN 4 WEST
+move APPLE 0.5 MAIN SOUTH
+move APPLE 7 MAIN SOUTH
+stock
+history APPLE
+history PEN
+history INK

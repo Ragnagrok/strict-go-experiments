@@ -1,0 +1,145 @@
+-- Products sold by the kilo: their forms, what they may be given, and how their quantities and lines are written.
+module KiloTest (keepsItsSale, sayWhatIsWrongWithSales, decimalLines, billsAKilo, bulkByKilo) where
+
+import Shop
+import Test.QuickCheck
+
+-- The example of the changes: an order that is sending, a return of half a kilo, and the stock with its decimals.
+keepsItsSale :: Property
+keepsItsSale =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50 kg"
+    , "product PEN \"Blue pen\" 2.00"
+    , "receive APPLE 3"
+    , "warehouse SOUTH"
+    , "receive PEN 5 SOUTH"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 1.25"
+    , "add 1 PEN 2"
+    , "place 1"
+    , "ship 1 MAIN"
+    , "show 1"
+    , "return 1 APPLE 0.5"
+    , "show 1"
+    , "stock"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 1.25 kg APPLE"
+    , "order 1 Ana Paz: sending"
+    , "  1.25 kg x APPLE Red apple 1.50 = 1.88"
+    , "  2 x PEN Blue pen 2.00 = 4.00"
+    , "total 5.88"
+    , "parcel 1 from MAIN: 1.25 kg APPLE"
+    , "refund 0.75"
+    , "order 1 Ana Paz: sending"
+    , "  1.25 kg x APPLE Red apple 1.50 = 1.88"
+    , "  2 x PEN Blue pen 2.00 = 4.00"
+    , "total 5.88"
+    , "parcel 1 from MAIN: 1.25 kg APPLE"
+    , "returned 0.5 kg APPLE 0.75"
+    , "APPLE 2.25 kg"
+    , "  MAIN 2.25 kg"
+    , "PEN 5 (2 reserved)"
+    , "  SOUTH 5 (2 reserved)"
+    ]
+
+-- Each of these says what is wrong, in the order the spec gives, and changes nothing.
+sayWhatIsWrongWithSales :: Property
+sayWhatIsWrongWithSales =
+  run (unlines
+    [ "product APPLE Apple 1.50 kg"
+    , "product APPLE Apple 1.50"
+    , "product APPLE Apple 1.50 10%"
+    , "product APPLE Apple 1.50 5% kg"
+    , "product PEN Pen 2.00"
+    , "product PEN Pen 2.00 kg"
+    , "receive PEN 1.5"
+    , "receive NOPE 1.5"
+    , "receive PEN 1.5 SOUTH"
+    , "receive PEN 2"
+    , "bulk PEN 2.5 1.00"
+    , "order Bo"
+    , "add 1 PEN 1.5"
+    , "add 9 PEN 1.5"
+    , "add 1 PEN 0.000"
+    , "place 1"
+    , "add 1 PEN 1"
+    , "place 1"
+    , "add 1 PEN 1.5"
+    , "stock"
+    ])
+  === unlines
+    [ "error: APPLE is sold by the kilo"
+    , "error: APPLE is sold by the kilo"
+    , "error: PEN is sold by the unit"
+    , "error: PEN is sold by the unit"
+    , "error: no product NOPE"
+    , "error: no warehouse SOUTH"
+    , "error: PEN is sold by the unit"
+    , "order 1"
+    , "error: PEN is sold by the unit"
+    , "error: no order 9"
+    , "error: bad command"
+    , "error: order 1 is empty"
+    , "error: PEN is sold by the unit"
+    , "APPLE 0 kg"
+    , "PEN 2 (1 reserved)"
+    ]
+
+-- Quantities and lines of a kilo: decimals as they are written, and a line that costs a half cent or more rounds up.
+decimalLines :: Property
+decimalLines =
+  run (unlines
+    [ "product SAND \"Sand\" 0.05 kg"
+    , "order Ana"
+    , "add 1 SAND 0.5"
+    , "show 1"
+    , "stock"
+    , "receive SAND 0.125"
+    , "stock"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Ana: draft"
+    , "  0.5 kg x SAND Sand 0.05 = 0.03"
+    , "total 0.03"
+    , "SAND 0 kg"
+    , "SAND 0.125 kg"
+    ]
+
+-- A kilo with a tax: the line is rounded to the cent, and so is its tax.
+billsAKilo :: Property
+billsAKilo =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50 10% kg"
+    , "order Ana"
+    , "add 1 APPLE 2.5"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Ana: draft"
+    , "  2.5 kg x APPLE Red apple 1.50 = 3.75"
+    , "net 3.75"
+    , "tax 10% 0.38"
+    , "total 4.13"
+    ]
+
+-- Bulk prices take a quantity in kilos, and the lines of a SKU add up in thousandths.
+bulkByKilo :: Property
+bulkByKilo =
+  run (unlines
+    [ "product APPLE Apple 1.50 kg"
+    , "bulk APPLE 2.5 1.00"
+    , "order Ana"
+    , "add 1 APPLE 2.4"
+    , "add 1 APPLE 0.1"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Ana: draft"
+    , "  2.5 kg x APPLE Apple 1.00 = 2.50"
+    , "total 2.50"
+    ]

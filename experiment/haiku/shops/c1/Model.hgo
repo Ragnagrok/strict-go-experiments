@@ -1,0 +1,37 @@
+-- The words of the shop's model: a SKU, a warehouse, and the status an order is in.
+module Model (Sku, isSku, Status (..), statusWord, readStatus, Warehouse, mainWarehouse) where
+
+import qualified Data.String as S
+import Data.List (find)
+
+type Sku = String
+
+-- A warehouse is named as a SKU is. The shop starts with one, MAIN, and it is never removed.
+type Warehouse = String
+
+mainWarehouse :: Warehouse
+mainWarehouse = "MAIN"
+
+-- A SKU: a capital letter, then capital letters, digits and '-'.
+isSku :: String -> Bool
+isSku s = case S.uncons s of
+  Just (c, rest) -> isCap c && S.all (\x -> isCap x || isDigitC x || x == '-') rest
+  Nothing -> False
+  where
+    isCap x = x >= 'A' && x <= 'Z'
+    isDigitC x = x >= '0' && x <= '9'
+
+data Status = Draft | Placed | Waiting | Sending | Shipped | Cancelled
+  deriving (Eq, Show)
+
+statusWord :: Status -> String
+statusWord = \case
+  Draft -> "draft"
+  Placed -> "placed"
+  Waiting -> "waiting"
+  Sending -> "sending"
+  Shipped -> "shipped"
+  Cancelled -> "cancelled"
+
+readStatus :: String -> Maybe Status
+readStatus w = find (\st -> statusWord st == w) [Draft, Placed, Waiting, Sending, Shipped, Cancelled]

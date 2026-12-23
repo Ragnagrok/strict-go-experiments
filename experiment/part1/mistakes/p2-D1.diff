@@ -1,0 +1,161 @@
+diff -ru right/p2/internal/shop/order.go p2-D1/internal/shop/order.go
+--- right/p2/internal/shop/order.go	2026-12-22 13:51:04.675173786 -0300
++++ p2-D1/internal/shop/order.go	2026-12-22 14:04:25.402431129 -0300
+@@ -60,7 +60,7 @@
+ 	stage    stage
+ }
+ 
+-// stage is what an order has: a *draft, that changes with the shop, or an *agreement, that does not.
++// stage is what an order has: a *draft or an *agreement.
+ type stage interface {
+ 	state() State
+ 	// due is what the customer owes for it, less what was given back.
+@@ -113,7 +113,7 @@
+ 	return items
+ }
+ 
+-// agreement is an order that is no longer a draft. Its names, prices, taxes and code stay as they were at that moment.
++// agreement is an order that is no longer a draft. Its code stays as it was at that moment.
+ type agreement struct {
+ 	progress State // any but Draft
+ 	lines    []*agreedLine
+@@ -122,12 +122,20 @@
+ }
+ 
+ type agreedLine struct {
+-	item     Item
++	product  *product
++	ordered  amount.Quantity // its price is that for this many, also when only a part is left in the order
++	quantity amount.Quantity
+ 	reserved []portion // what is still to be sent, in the order of the warehouses
+ 	returned amount.Quantity
+ 	refunded amount.Money
+ }
+ 
++func (l *agreedLine) item() Item {
++	item := l.product.item(l.ordered)
++	item.Quantity = l.quantity
++	return item
++}
++
+ // Parcel is what an order sent from a warehouse at once.
+ type Parcel struct {
+ 	Number   int // in its order
+@@ -142,10 +150,12 @@
+ 	Quantity amount.Quantity
+ }
+ 
+-func newAgreement(progress State, items []Item, code Code) *agreement {
+-	lines := make([]*agreedLine, 0, len(items))
+-	for _, item := range items {
+-		lines = append(lines, &agreedLine{item: item, reserved: nil, returned: 0, refunded: 0})
++func newAgreement(progress State, drafted []draftLine, code Code) *agreement {
++	lines := make([]*agreedLine, 0, len(drafted))
++	for _, l := range drafted {
++		lines = append(lines, &agreedLine{
++			product: l.product, ordered: l.quantity, quantity: l.quantity, reserved: nil, returned: 0, refunded: 0,
++		})
+ 	}
+ 	return &agreement{progress: progress, lines: lines, code: code, parcels: nil}
+ }
+@@ -166,7 +176,7 @@
+ func (a *agreement) bill() Bill {
+ 	items := make([]Item, 0, len(a.lines))
+ 	for _, l := range a.lines {
+-		items = append(items, l.item)
++		items = append(items, l.item())
+ 	}
+ 	return charge(items, a.code)
+ }
+@@ -193,8 +203,8 @@
+ 	var kept []*agreedLine
+ 	for _, l := range a.lines {
+ 		l.reserved = nil
+-		l.item.Quantity = a.sent(l.item.SKU)
+-		if l.item.Quantity > 0 {
++		l.quantity = a.sent(l.product.SKU)
++		if l.quantity > 0 {
+ 			kept = append(kept, l)
+ 		}
+ 	}
+@@ -209,7 +219,7 @@
+ 	paid := a.bill().Lines[line].Total()
+ 	l.returned += q
+ 	before := l.refunded
+-	l.refunded = paid.Share(l.returned, l.item.Quantity)
++	l.refunded = paid.Share(l.returned, l.quantity)
+ 	return l.refunded - before
+ }
+ 
+@@ -218,7 +228,7 @@
+ 	var returns []ReturnView
+ 	for _, l := range a.lines {
+ 		if l.returned > 0 {
+-			returned := Content{SKU: l.item.SKU, Measure: l.item.Measure, Quantity: l.returned}
++			returned := Content{SKU: l.product.SKU, Measure: l.product.Measure, Quantity: l.returned}
+ 			returns = append(returns, ReturnView{Returned: returned, Refunded: l.refunded})
+ 		}
+ 	}
+@@ -226,7 +236,7 @@
+ }
+ 
+ func (a *agreement) index(sku SKU) int {
+-	return slices.IndexFunc(a.lines, func(l *agreedLine) bool { return l.item.SKU == sku })
++	return slices.IndexFunc(a.lines, func(l *agreedLine) bool { return l.product.SKU == sku })
+ }
+ 
+ // draft is the order as a draft, or the error that it is not one.
+diff -ru right/p2/internal/shop/ordering.go p2-D1/internal/shop/ordering.go
+--- right/p2/internal/shop/ordering.go	2026-12-22 13:53:32.530406657 -0300
++++ p2-D1/internal/shop/ordering.go	2026-12-22 14:04:25.402484542 -0300
+@@ -91,9 +91,9 @@
+ 	return code
+ }
+ 
+-// agree ends a draft, with the prices and the code of today.
++// agree ends a draft, with the code of today.
+ func (s *Shop) agree(d *draft, progress State) *agreement {
+-	return newAgreement(progress, d.items(), s.code(d.code))
++	return newAgreement(progress, d.lines, s.code(d.code))
+ }
+ 
+ // Placement is what came of placing an order.
+@@ -133,14 +133,14 @@
+ func (s *Shop) reserve(a *agreement) (SKU, bool) {
+ 	found := make([][]portion, 0, len(a.lines))
+ 	for _, l := range a.lines {
+-		parts, ok := s.inventory.find(l.item.SKU, l.item.Quantity)
++		parts, ok := s.inventory.find(l.product.SKU, l.quantity)
+ 		if !ok {
+-			return l.item.SKU, false
++			return l.product.SKU, false
+ 		}
+ 		found = append(found, parts)
+ 	}
+ 	for i, l := range a.lines {
+-		s.inventory.reserve(l.item.SKU, found[i])
++		s.inventory.reserve(l.product.SKU, found[i])
+ 		l.reserved = found[i]
+ 	}
+ 	a.progress = Placed
+@@ -184,7 +184,7 @@
+ 		return nil, errHasReturns(n)
+ 	}
+ 	for _, l := range a.lines {
+-		s.inventory.release(l.item.SKU, l.reserved)
++		s.inventory.release(l.product.SKU, l.reserved)
+ 		l.reserved = nil
+ 	}
+ 	if a.progress == Sending {
+@@ -246,9 +246,9 @@
+ 				kept = append(kept, part)
+ 				continue
+ 			}
+-			s.inventory.send(l.item.SKU, part)
++			s.inventory.send(l.product.SKU, part)
+ 			parcel.Contents = append(parcel.Contents,
+-				Content{SKU: l.item.SKU, Measure: l.item.Measure, Quantity: part.quantity})
++				Content{SKU: l.product.SKU, Measure: l.product.Measure, Quantity: part.quantity})
+ 		}
+ 		l.reserved = kept
+ 		left += len(kept)

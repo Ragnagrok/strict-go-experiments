@@ -1,0 +1,27 @@
+module QuantityTest (readsWhatItShows, readsQuantities, refusesTheRest, showsQuantities, countsAsNumbers) where
+
+import Quantity
+import Test.QuickCheck
+
+readsWhatItShows :: Positive Int -> Property
+readsWhatItShows (Positive n) = readQuantity (showQuantity ByUnit (Quantity n)) === Just (Quantity n)
+
+readsQuantities :: Property
+readsQuantities =
+  map readQuantity ["3", "3.0", "2.5", "0.125", "1.50", "0.001", "10", "999999.999"] === map (Just . Quantity) [3000, 3000, 2500, 125, 1500, 1, 10000, 999999999]
+
+refusesTheRest :: Property
+refusesTheRest =
+  [ text
+  | text <- ["", "0", "0.0", "0.000", ".5", "1.", "01", "01.5", "00.5", "1.0000", "1000000", "1000000.5", "-1", "+1.5", "1.5.0", "1,5", "1 .5", "a", "1.a", "1kg"]
+  , readQuantity text /= Nothing
+  ]
+    === []
+
+showsQuantities :: Property
+showsQuantities =
+  map (showQuantity ByKilo . Quantity) [2500, 3000, 125, 10, 1200, 0, 10000] ++ [showQuantity ByUnit 10]
+    === ["2.5 kg", "3 kg", "0.125 kg", "0.01 kg", "1.2 kg", "0 kg", "10 kg", "10"]
+
+countsAsNumbers :: Property
+countsAsNumbers = [2 + Quantity 500, 2 - Quantity 500, 2 * Quantity 500, sum [1, 2]] === map Quantity [2500, 1500, 1000, 3000] .&&. map isWhole [3, Quantity 3001] === [True, False]

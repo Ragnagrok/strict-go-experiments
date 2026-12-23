@@ -1,0 +1,125 @@
+on *Shop
+
+form SKU      SKU    /[A-Z][A-Z0-9-]*/
+form ORDER    int    /[1-9][0-9]{0,5}/                   number
+form QTY      Qty    /(0|[1-9][0-9]{0,5})(\.[0-9]{1,3})?/ quantity
+form UNIT     Unit   /kg/
+form PRICE    Money  /(0|[1-9][0-9]{0,6})\.[0-9][0-9]/   price
+form TAX      Percent  /(0|[1-9][0-9]?|100)%/            percent
+form DISCOUNT discount /([1-9][0-9]?|100)%|(0|[1-9][0-9]{0,6})\.[0-9][0-9]/ parseDiscount
+form LIMIT    Money  /(0|[1-9][0-9]{0,6})\.[0-9][0-9]|none/   parseLimit
+form CODE     SKU    /[A-Z][A-Z0-9-]*/
+form CHOICE   SKU    /[A-Z][A-Z0-9-]*|none/
+form W        SKU    /[A-Z][A-Z0-9-]*/
+form NAME     string text
+form CUSTOMER string text
+states State = draft waiting placed sending shipped cancelled
+
+command product SKU NAME PRICE [TAX] [UNIT = Each]
+  need s.soldBy(sku, unit)
+  do   s.setProduct(sku, unit, terms{name, price, tax})
+
+command bulk SKU QTY PRICE
+  let  p = s.products[sku]                    : no product {sku}
+  need p.unit.measures(qty)                   : {sku} is sold by the unit
+  do   p.bulk[qty] = price
+
+command code CODE DISCOUNT skus:SKU...
+  need s.allProducts(skus)
+  do   s.setCode(discountCode{code, discount, skus})
+
+command warehouse W
+  need s.warehouses.add(w)                    : warehouse {w} exists
+
+command receive SKU QTY [W = mainWarehouse]
+  let  p = s.products[sku]                    : no product {sku}
+  let  at = s.warehouses.find(w)              : no warehouse {w}
+  need p.unit.measures(qty)                   : {sku} is sold by the unit
+  do   at.shelf(p.sku).stock += qty
+  answer s.placeWaiting()
+
+command move SKU QTY from:W to:W
+  let  p = s.products[sku]                    : no product {sku}
+  let  source = s.warehouses.find(from)       : no warehouse {from}
+  let  target = s.warehouses.find(to)         : no warehouse {to}
+  need p.unit.measures(qty)                   : {sku} is sold by the unit
+  need source.shelf(p.sku).free() >= qty      : not enough {sku} in {from}
+  do   source.shelf(p.sku).stock -= qty
+  do   target.shelf(p.sku).stock += qty
+
+command stock
+  answer s.stockReport()
+
+command order CUSTOMER
+  say  order {s.newOrder(customer)}
+
+command add ORDER SKU QTY
+  let  o = s.order(order)                     : no order {order}
+  let  p = s.products[sku]                    : no product {sku}
+  need p.unit.measures(qty)                   : {sku} is sold by the unit
+  need o.state in draft                       : order {order} is {o.state}
+  do   o.add(p, qty)
+
+command remove ORDER SKU
+  let  o = s.order(order)                     : no order {order}
+  need o.state in draft                       : order {order} is {o.state}
+  need o.remove(sku)                          : order {order} has no {sku}
+
+command use ORDER code:CHOICE
+  let  o = s.order(order)                     : no order {order}
+  let  c = s.chosenCode(code)                 : no code {code}
+  need o.state in draft                       : order {order} is {o.state}
+  do   o.code = c
+
+command place ORDER
+  let  o = s.order(order)                     : no order {order}
+  need o.state in draft                       : order {order} is {o.state}
+  need len(o.lines) > 0                       : order {order} is empty
+  need o.customer.accepts(o)
+  answer s.place(o)
+
+command ship ORDER [W]
+  let  o = s.order(order)                     : no order {order}
+  let  from = s.warehouses.chosen(w)          : no warehouse {w}
+  need o.state in placed, sending             : order {order} is {o.state}
+  need o.reservedIn(from)                     : order {order} has nothing in {w}
+  answer o.ship(from)
+
+command cancel ORDER
+  let  o = s.order(order)                     : no order {order}
+  need o.state in draft, waiting, placed, sending : order {order} is {o.state}
+  need !o.hasReturns()                        : order {order} has returns
+  do   o.cancel()
+  answer s.placeWaiting()
+
+command return ORDER SKU QTY [W = mainWarehouse]
+  let  o = s.order(order)                     : no order {order}
+  let  to = s.warehouses.find(w)              : no warehouse {w}
+  need o.state in sending, shipped            : order {order} is {o.state}
+  let  l = o.find(sku)                        : order {order} has no {sku}
+  need l.product.unit.measures(qty)           : {sku} is sold by the unit
+  need l.returnable() >= qty                  : not enough {sku} was sent
+  say  refund {o.giveBack(l, qty, to)}
+  answer s.placeWaiting()
+
+command show ORDER
+  let  o = s.order(order)                     : no order {order}
+  answer o.show()
+
+command orders [STATE]
+  answer s.ordersReport(state)
+
+command pay CUSTOMER amount:PRICE
+  let  c = s.customers[customer]              : no customer {customer}
+  do   c.paid += amount
+
+command balance CUSTOMER
+  let  c = s.customers[customer]              : no customer {customer}
+  answer c.balance()
+
+command customers
+  answer s.customersReport()
+
+command limit CUSTOMER LIMIT
+  let  c = s.customers[customer]              : no customer {customer}
+  do   c.limit = limit

@@ -1,0 +1,87 @@
+# Forms of lines and words.
+
+   # also a comment, "
+stock now
+> error: bad command
+Stock
+> error: bad command
+"stock"
+> error: bad command
+   product   APPLE   "Red apple"   1.50   
+product apple x 1.50
+> error: bad command
+product 1A x 1.50
+> error: bad command
+product "PEN" x 1.50
+> error: bad command
+product PEN "" 1.50
+> error: bad command
+product PEN "x 1.50
+> error: bad command
+product PEN "x"y 1.50
+> error: bad command
+product PEN x"y" 1.50
+> error: bad command
+product PEN x 0.00
+> error: bad command
+product PEN x 01.00
+> error: bad command
+product PEN x 1.5
+> error: bad command
+product PEN x 12345678.00
+> error: bad command
+product PEN x 1.00 05%
+> error: bad command
+product PEN x 1.00 101%
+> error: bad command
+product PEN x 1.00 kg 5%
+> error: bad command
+product PEN x 1.00 "kg"
+> error: bad command
+product T-SHIRT2 kg 9999999.99 100%
+receive APPLE 0
+> error: bad command
+receive APPLE 0.000
+> error: bad command
+receive APPLE 01
+> error: bad command
+receive APPLE 1.
+> error: bad command
+receive APPLE .5
+> error: bad command
+receive APPLE 1.2345
+> error: bad command
+receive APPLE 1234567
+> error: bad command
+receive APPLE 1.000
+receive APPLE 999999
+stock
+> APPLE 1000000
+> T-SHIRT2 0
+show 0
+> error: bad command
+show 1000000
+> error: bad command
+show 999999
+> error: no order 999999
+orders lost
+> error: bad command
+code X 0% APPLE
+> error: bad command
+code X 0.00
+> error: bad command
+code X 101%
+> error: bad command
+order
+> error: bad command
+order "Ana Paz" x
+> error: bad command
+order #1
+> order 1
+limit #1 "none"
+> error: bad command
+pay #1 0.00
+> error: bad command
+limit #1 0.00
+use 1 "none"
+> error: bad command

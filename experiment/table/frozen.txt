@@ -1,0 +1,17 @@
+3e76921c1a416166677776111690ee7c2d9efb568c70fe17db62e3981e1b8a21  gen/main.go
+6fb5d1189a3c6dfce6c750c019618ff13244d47bb10ce382f40168328e129137  t/README.md
+bb9d1ac08c8b41e2bf38fe2784c2eb62bec1779ec85d4460151c40b8bcca6b37  t/SKILL.md
+d16197276702ba43bab9e0f8f5cf14145d9cc874388be550081337e8d1ac5ad5  after.sh
+b0c90ff7a392c7c167f5fdadcf7d39e3141e513217fdae806716a8f3eee6ee92  prepare.sh
+7aa4db930025f608e7f44c17b787b77e8577cc2b7aa78ef4a4aaefeeefb45660  time.py
+49dc87a6fb7d069557a686b3ed0f4818954c75709f2bd8e5ea633d8b922e8044  ../parallel/prepare.sh
+b15fd3fc313ff05ea9640b9439f56883c3afb324b58852d661967b41cc61db9e  ../parallel/style-f.md
+081cb3e522924602d68425302c8a06776d0b0b8356850ddcbbd8658958b84276  ../parallel/style-m.md
+ed62c37695d3bd9f7df4498fbf393ae0b3c1a5b41740e3df3b327640b0abc633  ../parallel/task-one.md
+8e91e3e14280adae7ad974bb9a326b27b1409bdc59921f2dcbefb20234c67b4c  ../parallel/task-part.md
+03e1a6cb5ab0243df8b42944d5e8bf9fbbfa1de2951a7da19c4afce9428d3ffb  ../parallel/task-plan.md
+de7ad1538f13fcf5fa6a1a0fb64f0c95f5e20755c97b689db4b1ca492b2ed6f4  ../pilot/a/README.md
+b1a332d6e9181bb794fc2ef00dfeda269f0dd5b89c5a2e7e5866267f96f09d95  ../pilot/a/SKILL.md
+961bdb6ca6685a865dfe0b5ade2dae1023ed5643f1815e4d43c434756408c36a  ../../../hago/bench/agents/long/judge.py
+85eec9ed3c02be1214efdc2f03d0cb0184c2c02ca4ffaf71f8d89e8feeb6efdf  ../../../hago/bench/agents/long/ref.py
+5568f28fd84514fd32e9cc961f8874f85b3abe2fe1ed6d1816cad5e97ff90ac4  ../../EXPERIMENT-4.md

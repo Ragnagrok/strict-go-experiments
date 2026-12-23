@@ -1,0 +1,32 @@
+diff -ru right/p2/internal/script/command.go p2-A2/internal/script/command.go
+--- right/p2/internal/script/command.go	2026-12-22 13:52:12.451170924 -0300
++++ p2-A2/internal/script/command.go	2026-12-22 14:04:25.402050305 -0300
+@@ -231,7 +231,8 @@
+ }
+ 
+ func (c limit) run(s *shop.Shop) ([]string, error) {
+-	return nil, s.Limit(c.customer, c.limit)
++	s.Limit(c.customer, c.limit)
++	return nil, nil
+ }
+ 
+ type unlimit struct{ customer string }
+diff -ru right/p2/internal/shop/accounts.go p2-A2/internal/shop/accounts.go
+--- right/p2/internal/shop/accounts.go	2026-12-22 13:51:04.675080101 -0300
++++ p2-A2/internal/shop/accounts.go	2026-12-22 14:04:25.402031458 -0300
+@@ -24,13 +24,9 @@
+ }
+ 
+ // Limit gives the most that a customer may owe when an order of theirs is placed.
+-func (s *Shop) Limit(name string, limit amount.Money) error {
+-	c, err := s.customer(name)
+-	if err != nil {
+-		return err
+-	}
++func (s *Shop) Limit(name string, limit amount.Money) {
++	c := s.customers[name]
+ 	c.limited, c.limit = true, limit
+-	return nil
+ }
+ 
+ // Unlimit leaves a customer without a limit.

@@ -1,0 +1,90 @@
+product APPLE "Red apple" 1.50 10%
+product PEN "Blue pen" 2.00 21%
+bulk NONE 1 1.00
+> error: no product NONE
+bulk APPLE 12 1.30
+bulk APPLE 12 1.25
+bulk APPLE 100 1.00
+code SPRING 10% APPLE NONE OTHER
+> error: no product NONE
+code SPRING 10%
+order "Ana Paz"
+> order 1
+use 1 NOPE
+> error: no code NOPE
+use 7 NOPE
+> error: no order 7
+use 1 SPRING
+show 1
+> order 1 Ana Paz: draft
+> code SPRING -0.00
+> net 0.00
+> total 0.00
+add 1 APPLE 12
+add 1 PEN 1
+# The tax of each line: 13.50 at 10%, and 1.80 at 21%.
+show 1
+> order 1 Ana Paz: draft
+>   12 x APPLE Red apple 1.25 = 15.00
+>   1 x PEN Blue pen 2.00 = 2.00
+> code SPRING -1.70
+> net 15.30
+> tax 10% 1.35
+> tax 21% 0.38
+> total 17.03
+# An amount is used up line after line.
+code SPRING 16.00
+show 1
+> order 1 Ana Paz: draft
+>   12 x APPLE Red apple 1.25 = 15.00
+>   1 x PEN Blue pen 2.00 = 2.00
+> code SPRING -16.00
+> net 1.00
+> tax 10% 0.00
+> tax 21% 0.21
+> total 1.21
+code SPRING 16.00 PEN PEN
+receive APPLE 50
+receive PEN 50
+place 1
+# Nothing of this changes what is placed.
+code SPRING 1%
+bulk APPLE 12 0.01
+product APPLE "Red apple" 1.50
+use 1 none
+> error: order 1 is placed
+use 1 SPRING
+> error: order 1 is placed
+show 1
+> order 1 Ana Paz: placed
+>   12 x APPLE Red apple 1.25 = 15.00
+>   1 x PEN Blue pen 2.00 = 2.00
+> code SPRING -2.00
+> net 15.00
+> tax 10% 1.50
+> tax 21% 0.00
+> total 16.50
+# The tax is now 0%, and with no code either there is no net.
+order Bo
+> order 2
+add 2 APPLE 1
+use 2 SPRING
+use 2 none
+show 2
+> order 2 Bo: draft
+>   1 x APPLE Red apple 1.50 = 1.50
+> total 1.50
+# A half cent goes up, in each line: 5% of 0.10, twice.
+product A a 0.10 5%
+product B b 0.10 5%
+order Cy
+> order 3
+add 3 A 1
+add 3 B 1
+show 3
+> order 3 Cy: draft
+>   1 x A a 0.10 = 0.10
+>   1 x B b 0.10 = 0.10
+> net 0.20
+> tax 5% 0.02
+> total 0.22

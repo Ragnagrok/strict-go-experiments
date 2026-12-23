@@ -1,0 +1,187 @@
+-- Returns: what comes back of a sent order goes back to stock, is refunded as its share of the line, and is counted by show.
+module ReturnsTest
+  ( refundsAShare
+  , refundsRoundHalfUp
+  , refundsWhatWasPaidWithTheCode
+  , returnedGoesToStock
+  , saysWhatIsWrongWithReturns
+  , cancelSaysReturns
+  , returningAllGivesAllBack
+  , shareOfIsHalfUp
+  ) where
+
+import Money (showCents)
+import Pricing (shareOf)
+import Shop
+import Test.QuickCheck
+
+-- Three units at 1.50 with 10% tax cost 4.95; two of them come back for 3.30, and the last one for the rest, 1.65.
+refundsAShare :: Property
+refundsAShare =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50 10%"
+    , "receive APPLE 10"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 3"
+    , "place 1"
+    , "ship 1"
+    , "return 1 APPLE 2"
+    , "return 1 APPLE 1"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 3 APPLE"
+    , "refund 3.30"
+    , "refund 1.65"
+    , "order 1 Ana Paz: shipped"
+    , "  3 x APPLE Red apple 1.50 = 4.50"
+    , "net 4.50"
+    , "tax 10% 0.45"
+    , "total 4.95"
+    , "parcel 1 from MAIN: 3 APPLE"
+    , "returned 3 APPLE 4.95"
+    ]
+
+-- Two units at 0.05 with 10% tax cost 0.11; one comes back for 0.055, which is 0.06, and the other for the rest, 0.05.
+refundsRoundHalfUp :: Property
+refundsRoundHalfUp =
+  run (unlines
+    [ "product NAIL Nail 0.05 10%"
+    , "receive NAIL 5"
+    , "order Ana"
+    , "add 1 NAIL 2"
+    , "place 1"
+    , "ship 1"
+    , "return 1 NAIL 1"
+    , "return 1 NAIL 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 2 NAIL"
+    , "refund 0.06"
+    , "refund 0.05"
+    ]
+
+-- A code takes half of the line: a pen of 2.00 that costs 2.00 comes back for 1.00.
+refundsWhatWasPaidWithTheCode :: Property
+refundsWhatWasPaidWithTheCode =
+  run (unlines
+    [ "product PEN \"Blue pen\" 2.00"
+    , "receive PEN 2"
+    , "code HALF 50% PEN"
+    , "order Ana"
+    , "add 1 PEN 2"
+    , "use 1 HALF"
+    , "place 1"
+    , "ship 1"
+    , "return 1 PEN 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 2 PEN"
+    , "refund 1.00"
+    ]
+
+-- What comes back goes to the warehouse given, or to MAIN, and the stock counts it there.
+returnedGoesToStock :: Property
+returnedGoesToStock =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "receive APPLE 2"
+    , "warehouse SOUTH"
+    , "order Ana"
+    , "add 1 APPLE 2"
+    , "place 1"
+    , "ship 1"
+    , "return 1 APPLE 2 SOUTH"
+    , "stock"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 2 APPLE"
+    , "refund 2.00"
+    , "APPLE 2"
+    , "  SOUTH 2"
+    ]
+
+-- Each return that cannot be made says why, in the order the spec gives, and changes nothing.
+saysWhatIsWrongWithReturns :: Property
+saysWhatIsWrongWithReturns =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "receive APPLE 3"
+    , "order Ana"
+    , "return 1 APPLE 1"
+    , "add 1 APPLE 2"
+    , "place 1"
+    , "return 1 APPLE 1"
+    , "ship 1"
+    , "return 9 APPLE 1"
+    , "return 1 APPLE 1 NORTH"
+    , "return 1 PEAR 1"
+    , "return 1 APPLE 3"
+    , "return 1 APPLE 2"
+    , "return 1 APPLE 1"
+    , "cancel 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "error: order 1 is draft"
+    , "error: order 1 is placed"
+    , "parcel 1 from MAIN: 2 APPLE"
+    , "error: no order 9"
+    , "error: no warehouse NORTH"
+    , "error: order 1 has no PEAR"
+    , "error: not enough APPLE was sent"
+    , "refund 2.00"
+    , "error: not enough APPLE was sent"
+    , "error: order 1 is shipped"
+    ]
+
+-- A sending order that has had something back cannot be cancelled; it can still be sent and read.
+cancelSaysReturns :: Property
+cancelSaysReturns =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "receive APPLE 2"
+    , "warehouse SOUTH"
+    , "receive APPLE 2 SOUTH"
+    , "order Ana"
+    , "add 1 APPLE 4"
+    , "place 1"
+    , "ship 1 SOUTH"
+    , "return 1 APPLE 1"
+    , "cancel 1"
+    , "orders sending"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from SOUTH: 2 APPLE"
+    , "refund 1.00"
+    , "error: order 1 has returns"
+    , "1 Ana sending 4.00"
+    ]
+
+-- Whatever the number of units, all of them coming back gives back all that the line cost, with its tax.
+returningAllGivesAllBack :: Positive Int -> Property
+returningAllGivesAllBack (Positive n) = n < 100000 ==>
+  run (unlines
+    [ "product PEN Pen 1.00 10%"
+    , "receive PEN " ++ show n
+    , "order Ana"
+    , "add 1 PEN " ++ show n
+    , "place 1"
+    , "ship 1"
+    , "return 1 PEN " ++ show n
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: " ++ show n ++ " PEN"
+    , "refund " ++ showCents (110 * toInteger n)
+    ]
+
+-- The share of a line is rounded to the cent, a half up.
+shareOfIsHalfUp :: Property
+shareOfIsHalfUp =
+  property (shareOf 11 1 2 == 6 && shareOf 11 2 2 == 11 && shareOf 495 2 3 == 330 && shareOf 495 3 3 == 495)

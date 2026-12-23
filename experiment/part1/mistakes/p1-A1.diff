@@ -1,0 +1,42 @@
+diff -ru right/p1/Billing.hgo p1-A1/Billing.hgo
+--- right/p1/Billing.hgo	2026-12-22 13:50:50.019888504 -0300
++++ p1-A1/Billing.hgo	2026-12-22 14:05:19.580995045 -0300
+@@ -48,16 +48,19 @@
+   deriving (Eq, Show)
+ 
+ charge :: Maybe Code -> [Item] -> Bill
+-charge code items = Bill {lines = zipWith line costs (discounts code costs), code}
++charge code items = Bill {lines = zipWith line costs (maybe (map (const 0) costs) (`discounts` costs) code), code}
+   where
+-    costs = [(item, costOf item.quantity item.price) | item <- items]
+-    line (item, cost) discounted =
+-      Line {item, cost, discounted, tax = percentOf item.rate (cost - discounted)}
++    costs = map costed items
++
++costed :: Item -> (Item, Money)
++costed item = (item, costOf item.quantity item.price)
++
++line :: (Item, Money) -> Money -> Line
++line (item, cost) discounted = Line {item, cost, discounted, tax = percentOf item.rate (cost - discounted)}
+ 
+ -- What the code takes from each line.
+-discounts :: Maybe Code -> [(Item, Money)] -> [Money]
+-discounts Nothing costs = map (const 0) costs
+-discounts (Just code) costs = case code.discount of
++discounts :: Code -> [(Item, Money)] -> [Money]
++discounts code costs = case code.discount of
+   PercentOff percent -> [if covers item then percentOf percent cost else 0 | (item, cost) <- costs]
+   AmountOff amount -> snd (mapAccumL use amount costs)
+   where
+@@ -68,8 +71,9 @@
+ 
+ -- The bill for only this much of each product, at the prices it had.
+ keeping :: (Sku -> Quantity) -> Bill -> Bill
+-keeping quantityOf bill =
+-  charge bill.code [kept | l <- bill.lines, let kept = l.item {quantity = quantityOf l.item.sku}, kept.quantity > 0]
++keeping quantityOf bill = bill {lines = zipWith line costs (discounts bill.code costs)}
++  where
++    costs = [costed kept | l <- bill.lines, let kept = l.item {quantity = quantityOf l.item.sku}, kept.quantity > 0]
+ 
+ -- What the customer pays for a line, with its discount and its tax.
+ paidFor :: Line -> Money

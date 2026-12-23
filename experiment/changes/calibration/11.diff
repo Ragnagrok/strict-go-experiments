@@ -1,0 +1,173 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/once_test.go new/internal/script/once_test.go
+--- base/a/internal/script/once_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/once_test.go	2026-12-22 17:50:19.640277516 -0300
+@@ -0,0 +1,84 @@
++package script
++
++import (
++	"strings"
++	"testing"
++)
++
++// answers runs a script on a new shop and returns what it writes.
++func answers(t *testing.T, input string) string {
++	t.Helper()
++	var out strings.Builder
++	if err := Print(strings.NewReader(input), &out); err != nil {
++		t.Fatal(err)
++	}
++	return out.String()
++}
++
++// A code with once is used by each customer in one order only.
++func TestOnceCodes(t *testing.T) {
++	const setup = "product PEN \"Blue pen\" 2.00\nreceive PEN 100\ncode HELLO 10% once\n"
++	for _, c := range []struct{ name, input, want string }{
++		{"a second order of the same customer",
++			setup + "order \"Ana Paz\"\nadd 1 PEN 1\nuse 1 HELLO\nplace 1\n" +
++				"order \"Ana Paz\"\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 2\nerror: Ana Paz has used HELLO\n"},
++		{"another customer",
++			setup + "order Ana\nadd 1 PEN 1\nuse 1 HELLO\nplace 1\n" +
++				"order Bo\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 2\n"},
++		{"a draft does not count",
++			setup + "order Ana\nadd 1 PEN 1\nuse 1 HELLO\norder Ana\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 2\n"},
++		{"a waiting order counts",
++			setup + "order Ana\nadd 1 PEN 200\nuse 1 HELLO\nplace 1\n" +
++				"order Ana\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 1 waits for PEN\norder 2\nerror: Ana has used HELLO\n"},
++		{"a cancelled order does not count",
++			setup + "order Ana\nadd 1 PEN 1\nuse 1 HELLO\nplace 1\ncancel 1\n" +
++				"order Ana\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 2\n"},
++		{"a shipped order counts",
++			setup + "order Ana\nadd 1 PEN 1\nuse 1 HELLO\nplace 1\nship 1\n" +
++				"order Ana\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\nparcel 1 from MAIN: 1 PEN\norder 2\nerror: Ana has used HELLO\n"},
++		{"an order with no code does not count",
++			setup + "order Ana\nadd 1 PEN 1\nplace 1\n" +
++				"order Ana\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 2\n"},
++		{"the empty check comes first",
++			setup + "order Ana\nadd 1 PEN 1\nuse 1 HELLO\nplace 1\n" +
++				"order Ana\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 2\nerror: order 2 is empty\n"},
++		{"the limit comes after",
++			setup + "order Ana\nadd 1 PEN 1\nuse 1 HELLO\nplace 1\n" +
++				"limit Ana 0.00\norder Ana\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 2\nerror: Ana has used HELLO\n"},
++		{"the code given again without once is not looked at",
++			setup + "order Ana\nadd 1 PEN 1\nuse 1 HELLO\nplace 1\n" +
++				"code HELLO 10%\norder Ana\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 2\n"},
++		{"the code given again with once is looked at, by its name",
++			"product PEN \"Blue pen\" 2.00\nreceive PEN 100\ncode HELLO 10%\n" +
++				"order Ana\nadd 1 PEN 1\nuse 1 HELLO\nplace 1\n" +
++				"code HELLO 10% once\norder Ana\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 2\nerror: Ana has used HELLO\n"},
++		{"with products after the once",
++			"product PEN \"Blue pen\" 2.00\nproduct APPLE Apple 1.00\nreceive PEN 100\n" +
++				"code HELLO 10% once PEN\norder Ana\nadd 1 PEN 1\nuse 1 HELLO\nplace 1\n" +
++				"order Ana\nadd 2 PEN 1\nuse 2 HELLO\nplace 2\n",
++			"order 1\norder 2\nerror: Ana has used HELLO\n"},
++		{"once is after the discount and before the products",
++			"product PEN \"Blue pen\" 2.00\ncode A 10% PEN once\ncode B 10% once PEN\ncode C 1.00 once\ncode D once 10%\n",
++			"error: bad command\nerror: bad command\n"},
++		{"a quoted once is a bad command",
++			"product PEN \"Blue pen\" 2.00\ncode A 10% \"once\"\n",
++			"error: bad command\n"},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			if got := answers(t, c.input); got != c.want {
++				t.Errorf("got:\n%s\nwant:\n%s", got, c.want)
++			}
++		})
++	}
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/products.go new/internal/script/products.go
+--- base/a/internal/script/products.go	2026-12-22 17:32:17.849270678 -0300
++++ new/internal/script/products.go	2026-12-22 17:49:58.857945086 -0300
+@@ -38,9 +38,10 @@
+ 
+ func readCode(a *args) action {
+ 	name, discount := a.code(), a.discount()
++	once := a.skip("once")
+ 	var only []shop.SKU
+ 	for a.more() {
+ 		only = append(only, a.sku())
+ 	}
+-	return silent(func(s *shop.Shop) error { return s.SetCode(name, discount, only) })
++	return silent(func(s *shop.Shop) error { return s.SetCode(name, discount, once, only) })
+ }
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/code.go new/internal/shop/code.go
+--- base/a/internal/shop/code.go	2026-12-22 17:30:24.360910972 -0300
++++ new/internal/shop/code.go	2026-12-22 17:49:58.857902254 -0300
+@@ -1,6 +1,9 @@
+ package shop
+ 
+-import "slices"
++import (
++	"fmt"
++	"slices"
++)
+ 
+ // Discount is what a code takes from the lines that it is for: a [Percent] of
+ // each, or an amount of [Money] from all of them.
+@@ -17,6 +20,7 @@
+ type code struct {
+ 	name     CodeName
+ 	discount Discount
++	once     bool  // a customer may use it in one order only
+ 	only     []SKU // the products it is for; with none, it is for all
+ }
+ 
+@@ -25,13 +29,31 @@
+ }
+ 
+ // SetCode makes a code for a discount on some products or, with none, on all.
+-// It takes the place of the one with the same name.
+-func (s *Shop) SetCode(name CodeName, d Discount, only []SKU) error {
++// With once, each customer may use it in one order only. It takes the place of
++// the one with the same name.
++func (s *Shop) SetCode(name CodeName, d Discount, once bool, only []SKU) error {
+ 	for _, sku := range only {
+ 		if _, err := s.product(sku); err != nil {
+ 			return err
+ 		}
+ 	}
+-	s.codes[name] = &code{name: name, discount: d, only: slices.Clone(only)}
++	s.codes[name] = &code{name: name, discount: d, once: once, only: slices.Clone(only)}
++	return nil
++}
++
++// checkOnce is an error if the code of a draft is once, and its customer has
++// already used it in an order that is placed and not cancelled: an order uses
++// its code from when it is placed, also if it waits. What counts is the name of
++// the code, and whether it is once today.
++func (s *Shop) checkOnce(o *order) error {
++	c, ok := s.codes[o.code]
++	if o.code == "" || !ok || !c.once {
++		return nil
++	}
++	for _, other := range o.customer.orders {
++		if other.code == o.code && other.state != Draft && other.state != Cancelled {
++			return fmt.Errorf("%s has used %s", o.customer.name, o.code)
++		}
++	}
+ 	return nil
+ }
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/place.go new/internal/shop/place.go
+--- base/a/internal/shop/place.go	2026-12-22 17:30:24.361910975 -0300
++++ new/internal/shop/place.go	2026-12-22 17:49:58.857927270 -0300
+@@ -15,6 +15,9 @@
+ 	if len(o.lines) == 0 {
+ 		return "", fmt.Errorf("order %d is empty", n)
+ 	}
++	if err := s.checkOnce(o); err != nil {
++		return "", err
++	}
+ 	today := s.termsToday(o)
+ 	if err := o.customer.checkLimit(today.bill(o.lines).Total); err != nil {
+ 		return "", err

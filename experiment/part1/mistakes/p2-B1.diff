@@ -1,0 +1,38 @@
+diff -ru right/p2/internal/shop/order.go p2-B1/internal/shop/order.go
+--- right/p2/internal/shop/order.go	2026-12-22 13:51:04.675173786 -0300
++++ p2-B1/internal/shop/order.go	2026-12-22 14:04:25.402137804 -0300
+@@ -153,14 +153,16 @@
+ func (a *agreement) state() State { return a.progress }
+ 
+ func (a *agreement) due() amount.Money {
+-	if a.progress == Cancelled {
++	switch a.progress {
++	case Placed, Sending, Shipped:
++		due := a.bill().Total()
++		for _, l := range a.lines {
++			due -= l.refunded
++		}
++		return due
++	default:
+ 		return 0
+ 	}
+-	due := a.bill().Total()
+-	for _, l := range a.lines {
+-		due -= l.refunded
+-	}
+-	return due
+ }
+ 
+ func (a *agreement) bill() Bill {
+diff -ru right/p2/internal/shop/ordering.go p2-B1/internal/shop/ordering.go
+--- right/p2/internal/shop/ordering.go	2026-12-22 13:53:32.530406657 -0300
++++ p2-B1/internal/shop/ordering.go	2026-12-22 14:04:25.402166131 -0300
+@@ -117,7 +117,7 @@
+ 		return placed, errOrderEmpty(n)
+ 	}
+ 	a := s.agree(d, Waiting)
+-	if err := o.customer.mayOwe(a.due()); err != nil {
++	if err := o.customer.mayOwe(a.bill().Total()); err != nil {
+ 		return placed, err
+ 	}
+ 	o.stage = a

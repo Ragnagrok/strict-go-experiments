@@ -1,0 +1,64 @@
+module BillTest (roundsEachLine, roundsTheTaxOfEachLine, spreadsAnAmount, isForItsProducts, codeAndNetAreTheCost, amountTakesAllItCan, someUnitsCostTheirPart, partsOfAKiloCostToTheCent, largeLinesAreExact) where
+
+import Bill
+import Money
+import Quantity
+import Test.QuickCheck
+
+line :: Sku -> Quantity -> Int -> Int -> Line
+line sku quantity price tax = Line {sku, quantity, name = "x", price = Money price, tax = Percent tax}
+
+percentOff :: Int -> [Sku] -> Maybe (CodeName, Code)
+percentOff percent only = Just ("C", Code {discount = PercentOff (Percent percent), only})
+
+amountOff :: Int -> [Sku] -> Maybe (CodeName, Code)
+amountOff amount only = Just ("C", Code {discount = AmountOff (Money amount), only})
+
+-- Half a cent of each of two lines is a cent of each.
+roundsEachLine :: Property
+roundsEachLine = (bill (percentOff 50 []) [line "A" 1 1 0, line "B" 1 1 0]).code === Just ("C", Money 2)
+
+-- Half a cent of tax of each of two lines is a cent of each.
+roundsTheTaxOfEachLine :: Property
+roundsTheTaxOfEachLine =
+  (bill Nothing [line "A" 1 5 10, line "B" 1 100 5, line "C" 1 5 10, line "D" 1 100 0]).taxes === [(Percent 5, Money 5), (Percent 10, Money 2)]
+
+-- The second line keeps 50 of its 100, and the third all of it.
+spreadsAnAmount :: Property
+spreadsAnAmount =
+  (bill (amountOff 150 []) [line "A" 1 100 1, line "B" 1 100 10, line "C" 1 100 20]).taxes
+    === [(Percent 1, Money 0), (Percent 10, Money 5), (Percent 20, Money 20)]
+
+isForItsProducts :: Property
+isForItsProducts =
+  map (\used -> (bill used [line "A" 1 100 0, line "B" 2 100 0]).code) [percentOff 10 ["B"], amountOff 500 ["B"], amountOff 500 ["Z"]]
+    === [Just ("C", Money 20), Just ("C", Money 200), Just ("C", Money 0)]
+
+codeAndNetAreTheCost :: Positive Int -> [(Positive Int, Positive Int)] -> Property
+codeAndNetAreTheCost (Positive n) sizes = case made.code of
+  Just (_, taken) -> plus taken made.net === total (map cost charged) .&&. property (made.net >= Money 0)
+  Nothing -> counterexample "there is no code" False
+  where
+    made = bill (percentOff (min n 100) []) charged
+    charged = [line "A" (Quantity quantity) price 0 | (Positive quantity, Positive price) <- sizes]
+
+amountTakesAllItCan :: Positive Int -> [(Positive Int, Positive Int)] -> Property
+amountTakesAllItCan (Positive amount) sizes =
+  (bill (amountOff amount []) charged).code === Just ("C", min (Money amount) (total (map cost charged)))
+  where
+    charged = [line "A" (Quantity quantity) price 0 | (Positive quantity, Positive price) <- sizes]
+
+-- Three units at 1.00, with 10% off and then 21% of tax, are 3.27.
+someUnitsCostTheirPart :: Property
+someUnitsCostTheirPart =
+  [map (\n -> costOf n charge) [0, 1, 2, 3] | charge <- (bill (percentOff 10 []) [line "A" 3 100 21]).charges] === [map Money [0, 109, 218, 327]]
+
+partsOfAKiloCostToTheCent :: Property
+partsOfAKiloCostToTheCent =
+  [cost (line "A" (Quantity quantity) price 0) | (quantity, price) <- [(1250, 150), (500, 1), (499, 1), (125, 199)]] === map Money [188, 1, 0, 25]
+
+-- What the thousandths of a large line come to, before it is divided, does not fit in an Int.
+largeLinesAreExact :: Property
+largeLinesAreExact =
+  [(charge.net, costOf 4999995 charge, costOf 9999990 charge) | charge <- (bill Nothing [line "A" 9999990 999999999 0]).charges]
+    === [(Money 9999989990000010, Money 4999994995000005, Money 9999989990000010)]

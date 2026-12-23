@@ -1,0 +1,7 @@
+module ShopTest (saysNothing) where
+
+import Shop
+import Test.QuickCheck
+
+saysNothing :: Property
+saysNothing = run "" === ""

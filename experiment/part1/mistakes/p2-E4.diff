@@ -1,0 +1,75 @@
+diff -ru right/p2/internal/batch/batch.go p2-E4/internal/batch/batch.go
+--- right/p2/internal/batch/batch.go	2026-12-22 13:54:12.168562153 -0300
++++ p2-E4/internal/batch/batch.go	2026-12-22 14:04:25.402854665 -0300
+@@ -10,8 +10,8 @@
+ 	"shop/internal/shop"
+ )
+ 
+-// workers is how many scripts run at once.
+-const workers = 4
++// atOnce is how many scripts run at once.
++const atOnce = 4
+ 
+ // Report is what came of a script.
+ type Report struct {
+@@ -50,12 +50,7 @@
+ 	return append(lines, fmt.Sprintf("total %d commands, %d errors", commands, errors))
+ }
+ 
+-// job is a script to be run, and its place among all of them.
+-type job struct {
+-	index int
+-	path  string
+-}
+-
++// result is the report of a script, and its place among all of them.
+ type result struct {
+ 	index  int
+ 	report Report
+@@ -63,17 +58,15 @@
+ 
+ // Run runs the scripts of these files.
+ func Run(paths []string) Summary {
+-	jobs := make(chan job, len(paths))
+-	for i, path := range paths {
+-		jobs <- job{index: i, path: path}
+-	}
+-	close(jobs)
+-
+-	// There is room for all the results, so that no worker waits to leave one.
++	// There is room for all the results, so that no script waits to leave its own.
+ 	results := make(chan result, len(paths))
+ 	errors := newTally()
+-	for range min(workers, len(paths)) {
+-		go work(jobs, results, errors)
++	places := make(chan struct{}, atOnce)
++	for i, path := range paths {
++		places <- struct{}{}
++		go func() {
++			results <- result{index: i, report: runFile(path, places, errors)}
++		}()
+ 	}
+ 
+ 	reports := make([]Report, len(paths))
+@@ -84,13 +77,7 @@
+ 	return Summary{Reports: reports, Errors: errors.sorted()}
+ }
+ 
+-func work(jobs <-chan job, results chan<- result, errors *tally) {
+-	for j := range jobs {
+-		results <- result{index: j.index, report: runFile(j.path, errors)}
+-	}
+-}
+-
+-func runFile(path string, errors *tally) Report {
++func runFile(path string, places <-chan struct{}, errors *tally) Report {
+ 	report := Report{Path: path, Read: false, Commands: 0, Errors: 0}
+ 	text, err := os.ReadFile(path)
+ 	if err != nil {
+@@ -108,5 +95,6 @@
+ 			errors.add(text)
+ 		}
+ 	}
++	<-places
+ 	return report
+ }

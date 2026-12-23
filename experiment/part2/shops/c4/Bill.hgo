@@ -1,0 +1,36 @@
+-- What an order costs: its discount, its net and its taxes.
+module Bill (Charge (..), Bill (..), bill) where
+
+import Command
+import Data.List (mapAccumL)
+import qualified Data.Map as Map
+import Money
+
+-- What a line of an order costs before the discount, and the rate of its tax.
+data Charge = Charge {sku :: Sku, cost :: Money, tax :: Percent}
+  deriving (Eq, Show)
+
+-- The taxes are one for each rate that a line has, but for 0%, from the lowest. In each is what each line comes to, with its
+-- discount and its tax, in their order: all of them together are what is to pay.
+data Bill = Bill {discounted :: Money, net :: Money, taxes :: [(Percent, Money)], each :: [Money], toPay :: Money}
+  deriving (Eq, Show)
+
+bill :: Maybe Code -> [Charge] -> Bill
+bill code charges = Bill {discounted = total cuts, net = total nets, taxes = Map.toList byRate, each, toPay = total each}
+  where
+    cuts = maybe (map (const zero) charges) (`cutsOf` charges) code
+    nets = [charge.cost `minus` cut | (charge, cut) <- zip charges cuts]
+    lineTaxes = [(charge.tax, percentOf charge.tax net) | (charge, net) <- zip charges nets]
+    each = [total [net, tax] | (net, (_, tax)) <- zip nets lineTaxes]
+    byRate = Map.fromListWith (\a b -> total [a, b]) [(rate, tax) | (rate, tax) <- lineTaxes, rate /= noPercent]
+
+-- What a code takes from each charge. An amount is used up by the first of those that it is for.
+cutsOf :: Code -> [Charge] -> [Money]
+cutsOf code charges = case code.discount of
+  PercentOff percent -> [if isFor charge then percentOf percent charge.cost else zero | charge <- charges]
+  AmountOff amount -> snd (mapAccumL takeFrom amount charges)
+  where
+    isFor charge = null code.skus || charge.sku `elem` code.skus
+    takeFrom left charge =
+      let cut = if isFor charge then min left charge.cost else zero
+       in (left `minus` cut, cut)

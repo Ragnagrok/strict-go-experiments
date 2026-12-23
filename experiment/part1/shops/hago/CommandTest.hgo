@@ -1,0 +1,55 @@
+module CommandTest (readsProducts, readsNames, readsQuantities, readsOptions, rejects) where
+
+import Amounts
+import Billing (Discount (..))
+import Command
+import Names
+import Order (Stage (..))
+import Test.QuickCheck
+
+readsProducts :: Property
+readsProducts =
+  map readCommand ["product A-1 \"Red apple\" 0.05", "  product  A-1 Red 1.50   10%", "product A-1 Red 1.50 kg", "product A-1 kg 1.50 100% kg"]
+    === map
+      Just
+      [ SetProduct (Sku "A-1") "Red apple" (Money 5) (Percent 0) ByUnit
+      , SetProduct (Sku "A-1") "Red" (Money 150) (Percent 10) ByUnit
+      , SetProduct (Sku "A-1") "Red" (Money 150) (Percent 0) ByKilo
+      , SetProduct (Sku "A-1") "kg" (Money 150) (Percent 100) ByKilo
+      ]
+
+readsNames :: Property
+readsNames =
+  map readCommand ["order Ana", "order \"Ana\"", "order \" \"", "order #1", "limit \"none\" none", "limit Ana 0.00"]
+    === map Just [NewOrder "Ana", NewOrder "Ana", NewOrder " ", NewOrder "#1", SetLimit "none" Nothing, SetLimit "Ana" (Just 0)]
+
+readsQuantities :: Property
+readsQuantities =
+  [readCommand ("add 1 A " ++ q) | q <- ["1", "999999", "0.5", "0.125", "1.50", "3.000"]]
+    === [Just (Add 1 (Sku "A") (Quantity n)) | n <- [1000, 999999000, 500, 125, 1500, 3000]]
+
+readsOptions :: Property
+readsOptions =
+  map readCommand ["use 1 none", "code C 100% A B", "code C 0.50", "ship 1", "ship 1 B", "orders", "orders waiting", "receive A 1"]
+    === map
+      Just
+      [ UseCode 1 Nothing
+      , SetCode (CodeName "C") (PercentOff (Percent 100)) [Sku "A", Sku "B"]
+      , SetCode (CodeName "C") (AmountOff (Money 50)) []
+      , Ship 1 Nothing
+      , Ship 1 (Just (Warehouse "B"))
+      , ListOrders Nothing
+      , ListOrders (Just Waiting)
+      , Receive (Sku "A") (Quantity 1000) mainWarehouse
+      ]
+
+rejects :: Property
+rejects = [line | line <- bad, readCommand line /= Nothing] === []
+  where
+    bad =
+      ["product " ++ rest | rest <- ["A", "A n 0.00", "a n 1.00", "1A n 1.00", "A n 1.0", "A n 01.00", "A n 12345678.00", "A n .50", "A n 1.00 101%", "A n 1.00 05%", "A n 1.00 %", "A n 1.00 kg 5%", "A n 1.00 5% kg kg"]]
+        ++ ["add 1 A " ++ q | q <- ["0", "0.0", "01", "1.", ".5", "1.2345", "1234567", "-1", "+1", "1.-5", "1 2"]]
+        ++ ["add " ++ o ++ " A 1" | o <- ["0", "01", "1.0", "1234567", "x"]]
+        ++ ["order", "order A B", "order \"\"", "order \"A", "order A\"", "order \"A\"B", "order \"A\"\"B\"", "order A\"B\""]
+        ++ ["receive \"A\" 1", "\"stock\"", "stock 1", "Stock", "\tstock", "orders open", "orders Placed", "orders \"placed\""]
+        ++ ["code C 0%", "code C 0.00", "code none 5%", "use 1 \"none\"", "limit A \"none\"", "limit A nothing", "pay A 0.00", "move A 1 B", "cancel 1 2", "nothing"]

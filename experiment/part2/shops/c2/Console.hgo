@@ -1,0 +1,149 @@
+-- Runs the commands of the input, and writes what they answer.
+module Console (run) where
+
+import Bill
+import Command
+import Data.List (intercalate)
+import qualified Data.Map as Map
+import Money
+import Quantity
+import Shop
+import Stock
+
+-- Each line answers with the shop that those before it left; one that fails leaves it as it was.
+run :: String -> String
+run input = procedure
+  var shop = empty
+  var answers = []
+  for line in lines input do
+    if isNothing line then continue
+    case readCommand line of
+      Nothing -> answers := "error: bad command" : answers
+      Just command -> case perform command shop of
+        Left problem -> answers := ("error: " ++ sayProblem problem) : answers
+        Right (after, said) -> do
+          shop := after
+          answers := reverse said ++ answers
+  unlines (reverse answers)
+
+perform :: Command -> Shop -> Either Problem (Shop, [String])
+perform command shop = case command of
+  SetProduct sku terms -> quietly (setProduct sku terms shop)
+  NewWarehouse warehouse -> quietly (newWarehouse warehouse shop)
+  Receive sku quantity warehouse -> fmap (\(after, placed) -> (after, map sayPlaced placed)) (receive sku quantity warehouse shop)
+  Move sku quantity from to -> quietly (move sku quantity from to shop)
+  SetBulk sku quantity price -> quietly (setBulk sku quantity price shop)
+  SetCode name code -> quietly (setCode name code shop)
+  ShowStock -> Right (shop, concat [sayStock shop.warehouses sku product | (sku, product) <- Map.toList shop.products])
+  NewOrder customer -> do
+    let (after, number) = newOrder customer shop
+    Right (after, ["order " ++ show number])
+  Add number sku quantity -> quietly (add number sku quantity shop)
+  Remove number sku -> quietly (remove number sku shop)
+  Use number code -> quietly (use number code shop)
+  Place number -> fmap (\(after, lacking) -> (after, [sayWaits number sku | Just sku <- [lacking]])) (place number shop)
+  Ship number only -> fmap (\(after, sent) -> (after, map (sayParcel shop) sent)) (ship number only shop)
+  Cancel number -> fmap (\(after, placed) -> (after, map sayPlaced placed)) (cancel number shop)
+  Return number sku quantity warehouse ->
+    fmap (\(after, back, placed) -> (after, ("refund " ++ showMoney back) : map sayPlaced placed)) (takeBack number sku quantity warehouse shop)
+  ShowOrder number -> do
+    order <- findOrder number shop
+    Right (shop, sayOrder shop number order (billOf shop order) ++ map (sayReturn shop) (returnsOf shop order))
+  ListOrders wanted ->
+    Right (shop, [summary shop number order | (number, order) <- Map.toList shop.orders, maybe True (== order.status) wanted])
+  Pay customer amount -> quietly (pay customer amount shop)
+  SetLimit customer limit -> quietly (setLimit customer limit shop)
+  ShowBalance customer -> fmap (\owed -> (shop, [sayBalance customer owed])) (balance customer shop)
+  ListCustomers -> Right (shop, [sayBalance customer owed | (customer, owed) <- Map.toList (balances shop)])
+  where
+    quietly = fmap (\after -> (after, []))
+
+-- What there is in all, and in each warehouse that has some if there are several.
+sayStock :: [Warehouse] -> Sku -> Product -> [String]
+sayStock warehouses sku product = sayCounted measure sku (countOf product.stock) : (if length warehouses > 1 then each else [])
+  where
+    measure = product.terms.measure
+    each = ["  " ++ sayCounted measure warehouse count | warehouse <- warehouses, let count = countAt warehouse product.stock, count.there > 0]
+
+sayCounted :: Measure -> String -> Count -> String
+sayCounted measure what count = what ++ " " ++ showQuantity measure count.there ++ reserved
+  where
+    reserved = if count.reserved > 0 then " (" ++ showQuantity measure count.reserved ++ " reserved)" else ""
+
+sayOrder :: Shop -> Int -> Order -> Bill -> [String]
+sayOrder shop number order bill =
+  ["order " ++ show number ++ " " ++ order.customer ++ ": " ++ sayStatus order.status]
+    ++ map (\charge -> sayLine shop charge.line) bill.charges
+    ++ sayCount bill
+    ++ ["total " ++ showMoney bill.due]
+    ++ map (sayParcel shop) (numbered order.parcels)
+
+sayLine :: Shop -> Line -> String
+sayLine shop line = "  " ++ sayQuantity shop line.sku line.quantity ++ " x " ++ unwords [line.sku, line.name, showMoney line.price, "=", showMoney (cost line)]
+
+sayParcel :: Shop -> (Int, Parcel) -> String
+sayParcel shop (number, parcel) = "parcel " ++ show number ++ " from " ++ parcel.from ++ ": " ++ intercalate ", " (map (sayItem shop) parcel.contents)
+
+sayReturn :: Shop -> (Item, Money) -> String
+sayReturn shop (item, back) = unwords ["returned", sayItem shop item, showMoney back]
+
+sayItem :: Shop -> Item -> String
+sayItem shop item = sayQuantity shop item.sku item.quantity ++ " " ++ item.sku
+
+sayQuantity :: Shop -> Sku -> Quantity -> String
+sayQuantity shop sku = showQuantity (measureOf shop sku)
+
+sayWaits :: Int -> Sku -> String
+sayWaits number sku = "order " ++ show number ++ " waits for " ++ sku
+
+-- Of an order that waited.
+sayPlaced :: Int -> String
+sayPlaced number = "order " ++ show number ++ " placed"
+
+-- How the lines come to the total, which says nothing if there is neither a code nor a tax.
+sayCount :: Bill -> [String]
+sayCount bill
+  | null codes && null taxes = []
+  | otherwise = codes ++ ["net " ++ showMoney bill.net] ++ taxes
+  where
+    codes = case bill.code of
+      Just (name, taken) -> ["code " ++ name ++ " -" ++ showMoney taken]
+      Nothing -> []
+    taxes = [unwords ["tax", showPercent rate, showMoney amount] | (rate, amount) <- bill.taxes]
+
+summary :: Shop -> Int -> Order -> String
+summary shop number order = unwords [show number, order.customer, sayStatus order.status, showMoney (billOf shop order).due]
+
+sayBalance :: Customer -> Money -> String
+sayBalance customer owed = customer ++ case compare owed (Money 0) of
+  GT -> " owes " ++ showMoney owed
+  EQ -> " owes nothing"
+  LT -> " is owed " ++ showMoney (Money 0 `minus` owed)
+
+sayStatus :: Status -> String
+sayStatus = \case
+  Draft -> "draft"
+  Waiting -> "waiting"
+  Placed -> "placed"
+  Sending -> "sending"
+  Shipped -> "shipped"
+  Cancelled -> "cancelled"
+
+sayProblem :: Problem -> String
+sayProblem = \case
+  NoProduct sku -> "no product " ++ sku
+  SoldBy sku ByUnit -> sku ++ " is sold by the unit"
+  SoldBy sku ByKilo -> sku ++ " is sold by the kilo"
+  NoOrder number -> "no order " ++ show number
+  NoCode name -> "no code " ++ name
+  OrderIs number status -> "order " ++ show number ++ " is " ++ sayStatus status
+  OrderLacks number sku -> "order " ++ show number ++ " has no " ++ sku
+  OrderEmpty number -> "order " ++ show number ++ " is empty"
+  NotEnoughIn warehouse sku -> "not enough " ++ sku ++ " in " ++ warehouse
+  NoWarehouse warehouse -> "no warehouse " ++ warehouse
+  WarehouseExists warehouse -> "warehouse " ++ warehouse ++ " exists"
+  NothingIn number warehouse -> "order " ++ show number ++ " has nothing in " ++ warehouse
+  NotEnoughSent sku -> "not enough " ++ sku ++ " was sent"
+  HasReturns number -> "order " ++ show number ++ " has returns"
+  NoCustomer customer -> "no customer " ++ customer
+  OverLimit customer owed limit -> customer ++ " would owe " ++ showMoney owed ++ ", over " ++ showMoney limit

@@ -1,0 +1,32 @@
+-- What the shop asked a supplier for, and how much of it has come.
+module Shop.Purchase (Purchase (..), Progress (..), progress, coming) where
+
+import Shop.Amounts
+import Shop.Names
+
+-- When the rest of a purchase will not come, it is for what did arrive; it is dropped if nothing had.
+data Purchase = Purchase
+  { supplier :: Supplier
+  , sku :: Sku
+  , quantity :: Quantity
+  , cost :: Money -- of a unit, or of a kilo
+  , warehouse :: Warehouse
+  , arrived :: Quantity
+  , dropped :: Bool
+  }
+  deriving (Eq, Show)
+
+-- The state of a purchase, as it is read and written.
+data Progress = Asked | Arriving | Arrived | Dropped
+  deriving (Eq, Show, Enum, Bounded)
+
+progress :: Purchase -> Progress
+progress purchase
+  | purchase.dropped = Dropped
+  | purchase.arrived == 0 = Asked
+  | purchase.arrived < purchase.quantity = Arriving
+  | otherwise = Arrived
+
+-- How much is still on its way.
+coming :: Purchase -> Quantity
+coming purchase = if purchase.dropped then 0 else purchase.quantity - purchase.arrived

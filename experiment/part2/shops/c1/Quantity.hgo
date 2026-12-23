@@ -1,0 +1,52 @@
+-- How much there is of a product, how it is sold, and what that much costs.
+module Quantity (Quantity, Unit (..), allows, costOf, readQuantity, showQuantity, unitName) where
+
+import qualified Data.String as S
+import Digits (digits, isWhole)
+import Money (share)
+import Text.Read (readMaybe)
+
+-- In thousandths: of a kilo, or of one of what is sold by the unit, which is always whole.
+type Quantity = Int
+
+data Unit = Each | Kilo
+  deriving (Eq, Show)
+
+one :: Quantity
+one = 1000
+
+unitName :: Unit -> String
+unitName = \case
+  Each -> "unit"
+  Kilo -> "kilo"
+
+-- Whether there can be this much of what is sold so.
+allows :: Unit -> Quantity -> Bool
+allows unit q = case unit of
+  Each -> mod q one == 0
+  Kilo -> True
+
+-- One to six digits, with no 0 at the start but for a 0 alone, and maybe a point and one to three digits. It is above 0.
+readQuantity :: String -> Maybe Quantity
+readQuantity s = case S.splitOn "." s of
+  [whole] -> thousandths whole ""
+  [whole, decimals] | not (S.null decimals) -> thousandths whole decimals
+  _ -> Nothing
+  where
+    thousandths whole decimals
+      | isWhole whole, S.length whole <= 6, digits decimals, S.length decimals <= 3 = do
+        q <- readMaybe (whole ++ S.justifyLeft 3 '0' decimals)
+        if q > 0 then Just q else Nothing
+      | otherwise = Nothing
+
+showQuantity :: Unit -> Quantity -> String
+showQuantity unit q = case unit of
+  Each -> whole
+  Kilo -> whole ++ (if S.null decimals then "" else "." ++ decimals) ++ " kg"
+  where
+    whole = show (div q one)
+    decimals = S.dropWhileEnd (== '0') (S.justifyRight 3 '0' (show (mod q one)))
+
+-- What this much costs, at the price of one, with half a cent rounded up.
+costOf :: Int -> Quantity -> Int
+costOf price q = share price q one

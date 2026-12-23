@@ -1,0 +1,40 @@
+module MoneyTest (readsWhatItShows, readsAmounts, refusesTheRest, readsPercents, refusesOtherPercents, roundsHalfUp, takesPercentsOfLargeAmounts, sharesHalfUp, sharesLargeAmounts, sharesAsFractions) where
+
+import Money
+import Test.QuickCheck
+
+readsWhatItShows :: NonNegative Int -> Property
+readsWhatItShows (NonNegative n) = readMoney (showMoney (Money n)) === Just (Money n)
+
+readsAmounts :: Property
+readsAmounts = map readMoney ["0.05", "0.00", "1.50", "9999999.99"] === map (Just . Money) [5, 0, 150, 999999999]
+
+refusesTheRest :: Property
+refusesTheRest =
+  [text | text <- ["", ".50", "1", "1.", "1.5", "1.500", "01.50", "00.50", "12345678.00", "-1.50", "+1.50", "1.5.0", "1,50", "1 .50", "a.50"], readMoney text /= Nothing]
+    === []
+
+readsPercents :: Property
+readsPercents = map readPercent ["0%", "7%", "21%", "100%"] === map (Just . Percent) [0, 7, 21, 100]
+
+refusesOtherPercents :: Property
+refusesOtherPercents =
+  [text | text <- ["", "%", "10", "00%", "07%", "101%", "1000%", "-1%", "+1%", "1.5%", "10%%", "%10", "1 %"], readPercent text /= Nothing] === []
+
+roundsHalfUp :: Property
+roundsHalfUp = map (percentOf (Percent 10) . Money) [0, 4, 5, 14, 15, 25] === map Money [0, 0, 1, 1, 2, 3]
+
+takesPercentsOfLargeAmounts :: Property
+takesPercentsOfLargeAmounts = map (\n -> percentOf (Percent n) (Money 299999699700000350)) [1, 100] === [Money 2999996997000004, Money 299999699700000350]
+
+sharesHalfUp :: Property
+sharesHalfUp = [share n 3 (Money 100) | n <- [0, 1, 2, 3]] ++ [share 1 2 (Money 5), share 1 7 (Money 3)] === map Money [0, 33, 67, 100, 3, 0]
+
+sharesLargeAmounts :: Property
+sharesLargeAmounts = map (\n -> share n 999999 (Money 1999997999998000)) [1, 500000, 999999] === map Money [2000000000, 999999999999000, 1999997999998000]
+
+sharesAsFractions :: NonNegative Int -> NonNegative Int -> Positive Int -> Property
+sharesAsFractions (NonNegative some) (NonNegative more) (Positive amount) =
+  share some parts (Money amount) === Money (div (2 * amount * some + parts) (2 * parts))
+  where
+    parts = some + more + 1

@@ -1,0 +1,81 @@
+product APPLE Apple 1.00
+product PEN Pen 2.00
+receive PEN 1
+order Ana
+> order 1
+add 1 PEN 1
+add 1 APPLE 5
+order Bo
+> order 2
+add 2 APPLE 3
+order Cy
+> order 3
+add 3 APPLE 1
+order Ana
+> order 4
+# The limit is the only thing said, and the order is still a draft.
+limit Ana 6.99
+place 1
+> error: Ana would owe 7.00, over 6.99
+limit Ana none
+place 2
+> order 2 waits for APPLE
+place 1
+> order 1 waits for APPLE
+place 3
+> order 3 waits for APPLE
+orders waiting
+> 1 Ana waiting 7.00
+> 2 Bo waiting 3.00
+> 3 Cy waiting 1.00
+balance Ana
+> Ana owes 7.00
+place 1
+> error: order 1 is waiting
+ship 1
+> error: order 1 is waiting
+return 1 APPLE 1
+> error: order 1 is waiting
+stock
+> APPLE 0
+> PEN 1
+# It keeps the price of when it began to wait.
+product APPLE Apple 9.00
+receive APPLE 2
+> order 3 placed
+receive APPLE 6
+> order 2 placed
+stock
+> APPLE 8 (4 reserved)
+> PEN 1
+cancel 2
+> order 1 placed
+stock
+> APPLE 8 (6 reserved)
+> PEN 1 (1 reserved)
+show 1
+> order 1 Ana: placed
+>   1 x PEN Pen 2.00 = 2.00
+>   5 x APPLE Apple 1.00 = 5.00
+> total 7.00
+ship 3
+> parcel 1 from MAIN: 1 APPLE
+add 4 APPLE 3
+place 4
+> order 4 waits for APPLE
+return 3 APPLE 1
+> refund 1.00
+> order 4 placed
+order Di
+> order 5
+add 5 APPLE 1
+place 5
+> order 5 waits for APPLE
+cancel 5
+receive APPLE 1
+show 5
+> order 5 Di: cancelled
+>   1 x APPLE Apple 9.00 = 9.00
+> total 9.00
+balance Di
+> Di owes nothing

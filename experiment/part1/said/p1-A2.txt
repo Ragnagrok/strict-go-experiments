@@ -1,0 +1,4 @@
+./Perform.hgo:104:35: in perform: the type Maybe Account has no field limit
+    |
+104 |     silently (putAccount customer account {limit} shop)
+    |                                   ^^^^^^^

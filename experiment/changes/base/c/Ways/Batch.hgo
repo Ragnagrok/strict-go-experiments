@@ -1,0 +1,36 @@
+-- Several scripts at the same time, each in a shop of its own, as docs/batch.md says.
+module Ways.Batch (runFiles) where
+
+import Control.Concurrent.Async
+import Control.Concurrent.Channel
+import Control.Exception (bracket_)
+import qualified Shop.State as Shop
+import Ways.Script
+import qualified Ways.Tally as Tally
+import Ways.Tally (Tally (..))
+
+atOnce :: Int
+atOnce = 4
+
+-- Runs the script of each file, and gives the lines to write. The channel has room for those that may run at once.
+runFiles :: [String] -> IO [String]
+runFiles files = do
+  running <- newChannel atOnce
+  tallies <- forConcurrently files (\file -> bracket_ (send running ()) (receive running) (runFile file))
+  pure (summary (zip files tallies))
+
+-- Nothing if the file cannot be read.
+runFile :: String -> IO (Maybe Tally)
+runFile file = readFile file >>= \case
+  Left _ -> pure Nothing
+  Right script -> Just . (.tally) <$> run keepNothing Shop.empty script
+
+-- A line for each file, one for each different error, and the total.
+summary :: [(String, Maybe Tally)] -> [String]
+summary tallies =
+  [file ++ ": " ++ maybe "cannot be read" counts tally | (file, tally) <- tallies]
+    ++ Tally.errorLines all
+    ++ ["total " ++ counts all]
+  where
+    all = foldl' Tally.together Tally.none [tally | (_, Just tally) <- tallies]
+    counts tally = show tally.commands ++ " commands, " ++ show (Tally.errors tally) ++ " errors"

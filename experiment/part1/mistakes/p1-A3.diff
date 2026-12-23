@@ -1,0 +1,24 @@
+diff -ru right/p1/Perform.hgo p1-A3/Perform.hgo
+--- right/p1/Perform.hgo	2026-12-22 13:50:57.371265806 -0300
++++ p1-A3/Perform.hgo	2026-12-22 14:05:19.581063513 -0300
+@@ -41,7 +41,8 @@
+     p <- findProduct shop sku
+     mapM_ (checkWarehouse shop) [from, to]
+     fits sku p.measure quantity
+-    Stock.free from p.shelves >= quantity `orElse` NotEnoughIn sku from
++    let shelf = Map.lookup from p.shelves
++    shelf.held - shelf.reserved >= quantity `orElse` NotEnoughIn sku from
+     silently (onShelves sku (Stock.move quantity from to) shop)
+   ShowStock -> Right (shop, stockLines shop)
+   NewOrder customer -> Right (newOrder shop customer)
+diff -ru right/p1/Stock.hgo p1-A3/Stock.hgo
+--- right/p1/Stock.hgo	2026-12-22 13:50:50.021888510 -0300
++++ p1-A3/Stock.hgo	2026-12-22 14:05:19.581083518 -0300
+@@ -4,7 +4,6 @@
+   , Shelves
+   , held
+   , reserved
+-  , free
+   , shelfOf
+   , arrive
+   , move

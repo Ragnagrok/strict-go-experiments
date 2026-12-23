@@ -1,0 +1,12 @@
+product PEN "Blue pen" 2.00
+receive PEN 1
+order Ana
+add 1 PEN 3
+place 1
+order Bo
+add 2 PEN 1
+place 2
+receive PEN 2
+cancel 2
+orders
+stock

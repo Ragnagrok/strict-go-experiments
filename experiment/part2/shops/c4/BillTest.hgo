@@ -1,0 +1,58 @@
+module BillTest (roundsEachLine, takesAnAmountInOrder, takesOnlyFromItsProducts, listsRatesFromTheLowest, addsUp) where
+
+import Bill
+import Command
+import Data.Maybe (mapMaybe)
+import Money
+import Quantity (whole)
+import Test.QuickCheck
+
+-- Half a cent of each line is rounded up, in its discount and in its tax: the tax of a rate is the sum of those.
+roundsEachLine :: Property
+roundsEachLine =
+  written (bill (Just (code "50%" [])) [charge "A" "0.05" "10%", charge "B" "0.05" "10%", charge "C" "0.01" "10%"])
+    === ("0.07", "0.04", [("10%", "0.00")], "0.04")
+    .&&. written (bill Nothing [charge "A" "0.05" "10%", charge "B" "0.05" "10%", charge "C" "0.04" "10%"]) === ("0.00", "0.14", [("10%", "0.02")], "0.16")
+    .&&. map showMoney (bill (Just (code "1.00" ["B"])) [charge "A" "1.00" "21%", charge "B" "3.00" "10%"]).each === ["1.21", "2.20"]
+
+takesAnAmountInOrder :: Property
+takesAnAmountInOrder =
+  written (bill (Just (code "3.00" [])) [charge "A" "2.00" "10%", charge "B" "2.00" "20%"])
+    === ("3.00", "1.00", [("10%", "0.00"), ("20%", "0.20")], "1.20")
+    .&&. written (bill (Just (code "9.00" [])) [charge "A" "2.00" "0%"]) === ("2.00", "0.00", [], "0.00")
+
+takesOnlyFromItsProducts :: Property
+takesOnlyFromItsProducts =
+  map (\discount -> written (bill (Just (code discount ["B"])) [charge "A" "2.00" "0%", charge "B" "1.00" "0%"])) ["100%", "0.40", "5.00"]
+    === [("1.00", "2.00", [], "2.00"), ("0.40", "2.60", [], "2.60"), ("1.00", "2.00", [], "2.00")]
+
+listsRatesFromTheLowest :: Property
+listsRatesFromTheLowest =
+  written (bill Nothing [charge "A" "1.00" "100%", charge "B" "1.00" "21%", charge "C" "1.00" "0%", charge "D" "1.00" "3%"])
+    === ("0.00", "4.00", [("3%", "0.03"), ("21%", "0.21"), ("100%", "1.00")], "5.24")
+
+-- For any lines and any discount, what is taken and the net are the cost, and the net and the taxes, what is to pay.
+addsUp :: Bool -> Positive Int -> [(Positive Int, Positive Int)] -> Property
+addsUp isPercent (Positive n) lines' =
+  total [b.discounted, b.net] === total (map (.cost) charges)
+    .&&. b.toPay === total (b.net : map snd b.taxes)
+    .&&. b.toPay === total b.each
+    .&&. property (all (>= zero) b.each)
+  where
+    b = bill (Just (code discount ["A"])) charges
+    discount = if isPercent then show (1 + n `mod` 100) ++ "%" else showMoney (times (whole n) cent)
+    charges = [charge (if even c then "A" else "B") (showMoney (times (whole c) cent)) (show (r `mod` 101) ++ "%") | (Positive c, Positive r) <- lines']
+    cent = amountOf "0.01"
+
+-- What is written of what is discounted, the net, the taxes and what is to pay.
+written :: Bill -> (String, String, [(String, String)], String)
+written b = (showMoney b.discounted, showMoney b.net, [(showPercent rate, showMoney tax) | (rate, tax) <- b.taxes], showMoney b.toPay)
+
+charge :: Sku -> String -> String -> Charge
+charge sku cost tax = Charge {sku, cost = amountOf cost, tax = maybe noPercent id (readPercent tax)}
+
+code :: String -> [Sku] -> Code
+code discount skus = Code {name = "C", discount = maybe (AmountOff (amountOf discount)) PercentOff (readPercent discount), skus}
+
+amountOf :: String -> Money
+amountOf s = total (mapMaybe readMoney [s])

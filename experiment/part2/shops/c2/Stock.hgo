@@ -1,0 +1,62 @@
+-- How much there is of one product in each warehouse, and how many of those are reserved. It knows nothing of orders.
+module Stock (Warehouse, Stock, Count (..), nowhere, countAt, countOf, free, arrive, reserve, release, leave, allot) where
+
+import Data.List (find)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Quantity
+
+type Warehouse = String
+
+-- What a warehouse is not a key of, it has none of.
+type Stock = Map Warehouse Count
+
+-- Of what there is, reserved is what placed orders have still to send.
+data Count = Count {there :: Quantity, reserved :: Quantity}
+  deriving (Eq, Show)
+
+nowhere :: Stock
+nowhere = Map.empty
+
+countAt :: Warehouse -> Stock -> Count
+countAt warehouse stock = fromMaybe (Count {there = 0, reserved = 0}) (Map.lookup warehouse stock)
+
+-- Of all the warehouses together.
+countOf :: Stock -> Count
+countOf stock = Count {there = sum (map (.there) counts), reserved = sum (map (.reserved) counts)}
+  where
+    counts = Map.elems stock
+
+free :: Count -> Quantity
+free count = count.there - count.reserved
+
+-- What happens to a quantity in a warehouse. Those that leave were reserved.
+arrive, reserve, release, leave :: Warehouse -> Quantity -> Stock -> Stock
+arrive = change (\n count -> count {there = count.there + n})
+reserve = change (\n count -> count {reserved = count.reserved + n})
+release = change (\n count -> count {reserved = count.reserved - n})
+leave = change (\n count -> Count {there = count.there - n, reserved = count.reserved - n})
+
+change :: (Quantity -> Count -> Count) -> Warehouse -> Quantity -> Stock -> Stock
+change how warehouse quantity stock = Map.insert warehouse (how quantity (countAt warehouse stock)) stock
+
+-- Where to reserve a quantity: all of it in the first of the warehouses that has it free, or else what each has free, in
+-- order, until there is enough. Nothing if there is not enough in all of them.
+allot :: [Warehouse] -> Quantity -> Stock -> Maybe [(Warehouse, Quantity)]
+allot warehouses quantity stock = case find (\(_, n) -> n >= quantity) frees of
+  Just (warehouse, _) -> Just [(warehouse, quantity)]
+  Nothing
+    | sum (map snd frees) < quantity -> Nothing
+    | otherwise -> Just (gather quantity frees)
+  where
+    frees = [(warehouse, free (countAt warehouse stock)) | warehouse <- warehouses]
+
+gather :: Quantity -> [(Warehouse, Quantity)] -> [(Warehouse, Quantity)]
+gather quantity frees = procedure
+  var left = quantity
+  var parts = []
+  for (warehouse, n) in frees do
+    let part = min left n
+    if part > 0 then parts := (warehouse, part) : parts
+    left := left - part
+  reverse parts

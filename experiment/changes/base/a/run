@@ -1,0 +1,3 @@
+#!/bin/sh
+# Starts the program, which has to be built before, as shop.bin
+exec "$(dirname "$(readlink -f "$0")")/shop.bin" "$@"

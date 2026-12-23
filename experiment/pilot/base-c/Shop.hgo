@@ -1,0 +1,5 @@
+-- Reads commands and writes what they answer.
+module Shop (run) where
+
+run :: String -> String
+run _ = ""

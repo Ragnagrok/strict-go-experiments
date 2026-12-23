@@ -1,0 +1,159 @@
+-- A line of the input, read into a command. Nothing is a line of no form the spec gives: a bad command.
+module Command (Command (..), Tok (..), tokenize, readCommand) where
+
+import qualified Data.String as S
+import Model
+import Money
+import Pricing
+import Quantity
+import Text.Read (readMaybe)
+
+-- A word of a line, or a text between quotes: only a NAME or a CUSTOMER may be quoted.
+data Tok = Plain String | Quoted String
+  deriving (Eq, Show)
+
+data Command
+  = Define Sku String Cents Int Bool
+  | Bulk Sku Qty Cents
+  | DefineCode String Discount (Maybe [Sku])
+  | Use Int (Maybe String)
+  | NewWarehouse Warehouse
+  | Receive Sku Qty (Maybe Warehouse)
+  | Move Sku Qty Warehouse Warehouse
+  | Stock
+  | NewOrder String
+  | AddLine Int Sku Qty
+  | RemoveLine Int Sku
+  | Place Int
+  | Ship Int (Maybe Warehouse)
+  | Cancel Int
+  | ShowOrder Int
+  | ListOrders (Maybe Status)
+  | Return Int Sku Qty (Maybe Warehouse)
+  | Pay String Cents
+  | Balance String
+  | Customers
+  | Limit String (Maybe Cents)
+  deriving (Eq, Show)
+
+-- The words of a line, separated by one or more spaces. A quote is only around a whole word, and nothing
+-- may be inside it: Nothing otherwise.
+tokenize :: String -> Maybe [Tok]
+tokenize s
+  | S.null t = Just []
+  | S.isPrefixOf "\"" t = quoted (S.drop 1 t)
+  | S.any (== '"') word = Nothing
+  | otherwise = (Plain word :) <$> tokenize after
+  where
+    t = S.dropWhile (== ' ') s
+    (word, after) = S.break (== ' ') t
+    quoted rest = case S.break (== '"') rest of
+      (inside, closing)
+        | not (S.null inside) && S.isPrefixOf "\"" closing && endsWord (S.drop 1 closing) ->
+            (Quoted inside :) <$> tokenize (S.drop 1 closing)
+      _ -> Nothing
+    endsWord m = S.null m || S.isPrefixOf " " m
+
+readCommand :: String -> Maybe Command
+readCommand line = do
+  toks <- tokenize line
+  case toks of
+    (Plain w : args) -> command w args
+    _ -> Nothing
+
+command :: String -> [Tok] -> Maybe Command
+command w args = case (w, args) of
+  ("product", [s, n, p]) -> Define <$> sku s <*> name n <*> price p <*> Just 0 <*> Just False
+  ("product", [s, n, p, Plain "kg"]) -> Define <$> sku s <*> name n <*> price p <*> Just 0 <*> Just True
+  ("product", [s, n, p, t]) -> Define <$> sku s <*> name n <*> price p <*> taxTok t <*> Just False
+  ("product", [s, n, p, t, Plain "kg"]) -> Define <$> sku s <*> name n <*> price p <*> taxTok t <*> Just True
+  ("bulk", [s, q, p]) -> Bulk <$> sku s <*> quantity q <*> price p
+  ("code", c : d : scope) -> DefineCode <$> sku c <*> discountTok d <*> scopeTok scope
+  ("use", [o, c]) -> Use <$> number o <*> useTok c
+  ("warehouse", [w]) -> NewWarehouse <$> sku w
+  ("receive", [s, q]) -> (\s' q' -> Receive s' q' Nothing) <$> sku s <*> quantity q
+  ("receive", [s, q, w]) -> (\s' q' w' -> Receive s' q' (Just w')) <$> sku s <*> quantity q <*> sku w
+  ("move", [s, q, f, t]) -> Move <$> sku s <*> quantity q <*> sku f <*> sku t
+  ("stock", []) -> Just Stock
+  ("order", [c]) -> NewOrder <$> name c
+  ("add", [o, s, q]) -> AddLine <$> number o <*> sku s <*> quantity q
+  ("remove", [o, s]) -> RemoveLine <$> number o <*> sku s
+  ("place", [o]) -> Place <$> number o
+  ("ship", [o]) -> (\n -> Ship n Nothing) <$> number o
+  ("ship", [o, w]) -> (\n w' -> Ship n (Just w')) <$> number o <*> sku w
+  ("cancel", [o]) -> Cancel <$> number o
+  ("show", [o]) -> ShowOrder <$> number o
+  ("orders", []) -> Just (ListOrders Nothing)
+  ("orders", [f]) -> ListOrders . Just <$> (plainText f >>= readStatus)
+  ("return", [o, s, q]) -> (\n s' k -> Return n s' k Nothing) <$> number o <*> sku s <*> quantity q
+  ("return", [o, s, q, w]) -> (\n s' k w' -> Return n s' k (Just w')) <$> number o <*> sku s <*> quantity q <*> sku w
+  ("pay", [c, a]) -> Pay <$> name c <*> price a
+  ("balance", [c]) -> Balance <$> name c
+  ("customers", []) -> Just Customers
+  ("limit", [c, a]) -> Limit <$> name c <*> limitTok a
+  _ -> Nothing
+
+plainText :: Tok -> Maybe String
+plainText t = case t of
+  Plain w -> Just w
+  Quoted _ -> Nothing
+
+-- The limit of a customer: an AMOUNT, which may be 0.00, or the word none for no limit.
+limitTok :: Tok -> Maybe (Maybe Cents)
+limitTok t = case t of
+  Plain "none" -> Just Nothing
+  _ -> Just <$> (plainText t >>= readAmount)
+
+sku :: Tok -> Maybe Sku
+sku t = plainText t >>= \w -> if isSku w then Just w else Nothing
+
+-- A NAME or CUSTOMER: a word, or a text between quotes.
+name :: Tok -> Maybe String
+name t = case t of
+  Plain w -> Just w
+  Quoted w -> Just w
+
+-- ORDER: a whole number of one to six digits, not starting with 0.
+number :: Tok -> Maybe Int
+number t = plainText t >>= \w -> if wholeOk w then readMaybe w else Nothing
+  where
+    wholeOk w = S.length w >= 1 && S.length w <= 6 && S.all (\x -> x >= '0' && x <= '9') w && not (S.isPrefixOf "0" w)
+
+-- A QTY, in thousandths of a unit: see readQty.
+quantity :: Tok -> Maybe Qty
+quantity t = plainText t >>= readQty
+
+-- An AMOUNT above 0.00.
+price :: Tok -> Maybe Cents
+price t = plainText t >>= readAmount >>= \c -> if c > 0 then Just c else Nothing
+
+-- A percent: a whole number from `lo`% to 100%, with no 0 at the start but for 0%.
+percentOf :: Int -> Tok -> Maybe Int
+percentOf lo t = do
+  w <- plainText t
+  body <- S.stripSuffix "%" w
+  n <- if body == "0" then Just 0 else if wholeOk body then readMaybe body else Nothing
+  if n >= lo && n <= 100 then Just n else Nothing
+  where
+    wholeOk b = S.length b >= 1 && S.length b <= 3 && S.all (\x -> x >= '0' && x <= '9') b && not (S.isPrefixOf "0" b)
+
+-- A TAX: a percent from 0% to 100%.
+taxTok :: Tok -> Maybe Int
+taxTok = percentOf 0
+
+-- A DISCOUNT: a percent from 1% to 100%, or an AMOUNT above 0.00.
+discountTok :: Tok -> Maybe Discount
+discountTok t = case plainText t of
+  Just w | S.isSuffixOf "%" w -> Percent <$> percentOf 1 t
+  _ -> Off <$> price t
+
+-- The SKUs of a code: none, for all of them; or each a SKU.
+scopeTok :: [Tok] -> Maybe (Maybe [Sku])
+scopeTok [] = Just Nothing
+scopeTok ts = Just <$> mapM sku ts
+
+-- The code of a use: a CODE, or the word none for no code.
+useTok :: Tok -> Maybe (Maybe String)
+useTok t = case t of
+  Plain "none" -> Just Nothing
+  _ -> Just <$> sku t

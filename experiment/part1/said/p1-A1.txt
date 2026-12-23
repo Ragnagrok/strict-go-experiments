@@ -1,0 +1,12 @@
+./Billing.hgo:74:75: in keeping: type mismatch: expected Code, got Maybe Code
+   |
+74 | keeping quantityOf bill = bill {lines = zipWith line costs (discounts bill.code costs)}
+   |                                                                           ^^^^^
+
+This is the first argument of discounts:
+
+    discounts :: Code -> [(Item, Money)] -> [Money]
+
+Hint: a Maybe Code is not a Code: in Hago head, last, (!!), lookup, read, maximum and
+digitToInt give a Maybe, which is Nothing when there is no value. Match it with case, or
+give a default with fromMaybe.

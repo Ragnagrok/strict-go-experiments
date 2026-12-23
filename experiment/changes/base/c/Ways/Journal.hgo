@@ -1,0 +1,57 @@
+-- The file that keeps the commands that changed a shop, a line each, to have it again the next time.
+module Ways.Journal (restore, append) where
+
+import Commands.Command
+import Commands.Perform
+import qualified Data.ByteString as B
+import Data.Int (Int64)
+import qualified Data.String as S
+import Shop.State (Shop, empty)
+import System.Directory (getFileSize)
+
+foreign import go "os.Truncate" truncateTo :: String -> Int64 -> IO (Either IOError ())
+
+-- The shop that the journal says, or why there is none. A journal that is not there is made, and a last line that was
+-- cut while it was being written is taken out.
+restore :: String -> IO (Either String Shop)
+restore path = readOrMake path >>= \case
+  Left _ -> cannotOpen
+  Right text -> do
+    let whole = S.dropWhileEnd (/= '\n') text
+    case replay whole of
+      Left n -> pure (Left (path ++ " line " ++ show n ++ " is wrong"))
+      Right shop
+        | whole == text -> pure (Right shop)
+        | otherwise -> cutTo (B.length (B.encodeUtf8 whole)) path >>= either (const cannotOpen) (\_ -> pure (Right shop))
+  where
+    cannotOpen = pure (Left ("cannot open " ++ path))
+
+readOrMake :: String -> IO (Either IOError String)
+readOrMake path = readFile path >>= \case
+  Left e | e.kind == NotFound -> fmap (const "") <$> writeFile path ""
+  other -> pure other
+
+-- The shop after all these lines, or the number of the first that a journal cannot have. One that answered with an error
+-- does so again.
+replay :: String -> Either Int Shop
+replay text = procedure
+  var shop = empty
+  var n = 0
+  for line in lines text do
+    n := n + 1
+    case readCommand line of
+      Just (Change change) -> shop := either (const shop) fst (perform change shop)
+      _ -> return (Left n)
+  Right shop
+
+-- Whether the line is now in the journal, whole: if it is not, nothing of it is.
+append :: String -> String -> IO Bool
+append path line = getFileSize path >>= \case
+  Left _ -> pure False
+  Right size -> appendFile path (line ++ "\n") >>= \case
+    Right _ -> pure True
+    Left _ -> False <$ cutTo size path
+
+-- Leaves only so many bytes of the file.
+cutTo :: Int -> String -> IO (Either IOError ())
+cutTo size path = truncateTo path (fromIntegral size)

@@ -1,0 +1,21 @@
+diff -ru right/p1/Billing.hgo p1-B2/Billing.hgo
+--- right/p1/Billing.hgo	2026-12-22 13:50:50.019888504 -0300
++++ p1-B2/Billing.hgo	2026-12-22 14:05:19.581132732 -0300
+@@ -24,7 +24,7 @@
+ data Discount = PercentOff Percent | AmountOff Money
+   deriving (Eq, Show)
+ 
+--- A discount, and the products it is for: with none, it is for all.
++-- A discount, and the products it is for.
+ data Code = Code {name :: CodeName, discount :: Discount, products :: Set Sku}
+   deriving (Eq, Show)
+ 
+@@ -61,7 +61,7 @@
+   PercentOff percent -> [if covers item then percentOf percent cost else 0 | (item, cost) <- costs]
+   AmountOff amount -> snd (mapAccumL use amount costs)
+   where
+-    covers item = Set.null code.products || Set.member item.sku code.products
++    covers item = Set.member item.sku code.products
+     use left (item, cost)
+       | covers item = let used = min left cost in (left - used, used)
+       | otherwise = (left, 0)

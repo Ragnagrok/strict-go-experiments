@@ -1,0 +1,42 @@
+-- The commands of docs/products.md.
+module Commands.Products (setProduct, setBulk, setCode, setListPrice, assignList) where
+
+import Commands.Checks
+import Commands.Problem
+import qualified Data.Map as Map
+import qualified Data.Set as Set
+import Shop.Amounts
+import Shop.Billing (Code (..), Discount)
+import Shop.Names
+import Shop.State
+import qualified Shop.Stock as Stock
+
+setProduct :: Sku -> String -> Money -> Percent -> Measure -> Shop -> Outcome
+setProduct sku name price rate measure shop = do
+  p <- case Map.lookup sku shop.products of
+    Nothing ->
+      Right (Product {name, price, rate, measure, bulk = Map.empty, minimum = Nothing, cost = Nothing, stock = Stock.empty})
+    Just old -> old {name, price, rate} <$ (old.measure == measure `orElse` SoldAs sku old.measure)
+  silently (putProduct sku p shop)
+
+setBulk :: Sku -> Quantity -> Money -> Shop -> Outcome
+setBulk sku quantity price shop = do
+  p <- findProduct shop sku
+  fits sku p.measure quantity
+  silently (putProduct sku p {bulk = Map.insert quantity price p.bulk} shop)
+
+setCode :: CodeName -> Discount -> [Sku] -> Shop -> Outcome
+setCode name discount skus shop = do
+  mapM_ (findProduct shop) skus
+  silently shop {codes = Map.insert name (Code {name, discount, products = Set.fromList skus}) shop.codes}
+
+setListPrice :: ListName -> Sku -> Money -> Shop -> Outcome
+setListPrice list sku price shop = do
+  _ <- findProduct shop sku
+  silently shop {lists = Map.insertWith Map.union list (Map.singleton sku price) shop.lists}
+
+assignList :: Customer -> Maybe ListName -> Shop -> Outcome
+assignList customer list shop = do
+  account <- findAccount shop customer
+  forM_ list (\name -> Map.member name shop.lists `orElse` NoList name)
+  silently (putAccount customer account {list} shop)

@@ -1,0 +1,35 @@
+diff -ru right/p2/internal/batch/batch.go p2-C1/internal/batch/batch.go
+--- right/p2/internal/batch/batch.go	2026-12-22 13:54:12.168562153 -0300
++++ p2-C1/internal/batch/batch.go	2026-12-22 14:04:25.402257411 -0300
+@@ -16,16 +16,12 @@
+ // Report is what came of a script.
+ type Report struct {
+ 	Path     string
+-	Read     bool // whether the file could be read; if not, it has no commands
+ 	Commands int
+ 	Errors   int
+ }
+ 
+ // String is the line of the report.
+ func (r Report) String() string {
+-	if !r.Read {
+-		return fmt.Sprintf("%s: cannot be read", r.Path)
+-	}
+ 	return fmt.Sprintf("%s: %d commands, %d errors", r.Path, r.Commands, r.Errors)
+ }
+ 
+@@ -91,12 +87,8 @@
+ }
+ 
+ func runFile(path string, errors *tally) Report {
+-	report := Report{Path: path, Read: false, Commands: 0, Errors: 0}
+-	text, err := os.ReadFile(path)
+-	if err != nil {
+-		return report
+-	}
+-	report.Read = true
++	report := Report{Path: path, Commands: 0, Errors: 0}
++	text, _ := os.ReadFile(path)
+ 	s := shop.New()
+ 	for line := range strings.SplitSeq(string(text), "\n") {
+ 		if !script.IsCommand(line) {

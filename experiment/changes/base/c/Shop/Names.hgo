@@ -1,0 +1,47 @@
+-- What things are called: a type for each kind of name, so that one cannot be given for another.
+module Shop.Names
+  ( Sku (..)
+  , Warehouse (..)
+  , CodeName (..)
+  , ListName (..)
+  , Customer (..)
+  , Supplier (..)
+  , OrderId (..)
+  , PurchaseId (..)
+  , mainWarehouse
+  , stateName
+  ) where
+
+import qualified Data.String as S
+
+newtype Sku = Sku {text :: String}
+  deriving (Eq, Ord, Show)
+
+newtype Warehouse = Warehouse {text :: String}
+  deriving (Eq, Ord, Show)
+
+newtype CodeName = CodeName {text :: String}
+  deriving (Eq, Ord, Show)
+
+newtype ListName = ListName {text :: String}
+  deriving (Eq, Ord, Show)
+
+newtype Customer = Customer {text :: String}
+  deriving (Eq, Ord, Show)
+
+newtype Supplier = Supplier {text :: String}
+  deriving (Eq, Ord, Show)
+
+newtype OrderId = OrderId {number :: Int}
+  deriving (Eq, Ord, Show)
+
+newtype PurchaseId = PurchaseId {number :: Int}
+  deriving (Eq, Ord, Show)
+
+-- The one there is from the start, and where goods go when nothing else is said.
+mainWarehouse :: Warehouse
+mainWarehouse = Warehouse "MAIN"
+
+-- How a constructor with no fields is read and written: Waiting is waiting.
+stateName :: Show a => a -> String
+stateName = S.toLower . show

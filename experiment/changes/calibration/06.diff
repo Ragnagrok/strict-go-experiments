@@ -1,0 +1,409 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/command.go new/internal/script/command.go
+--- base/a/internal/script/command.go	2026-12-22 17:33:02.051395293 -0300
++++ new/internal/script/command.go	2026-12-22 17:51:45.156076490 -0300
+@@ -61,14 +61,15 @@
+ 	"move":      readMove,
+ 	"minimum":   readMinimum,
+ 
+-	"order":  readOrder,
+-	"add":    readAdd,
+-	"remove": readRemove,
+-	"use":    readUse,
+-	"place":  readPlace,
+-	"ship":   readShip,
+-	"cancel": readCancel,
+-	"return": readReturn,
++	"order":    readOrder,
++	"add":      readAdd,
++	"remove":   readRemove,
++	"use":      readUse,
++	"place":    readPlace,
++	"ship":     readShip,
++	"cancel":   readCancel,
++	"return":   readReturn,
++	"exchange": readExchange,
+ 
+ 	"pay":   readPay,
+ 	"limit": readLimit,
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/exchange_test.go new/internal/script/exchange_test.go
+--- base/a/internal/script/exchange_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/exchange_test.go	2026-12-22 17:52:30.863694542 -0300
+@@ -0,0 +1,162 @@
++package script
++
++import (
++	"fmt"
++	"math/rand"
++	"strings"
++	"testing"
++
++	"shop/internal/shop"
++)
++
++func answers(t *testing.T, script string) string {
++	t.Helper()
++	var out strings.Builder
++	if err := Print(strings.NewReader(script), &out); err != nil {
++		t.Fatal(err)
++	}
++	return out.String()
++}
++
++// sentInk is a shop with a pen and ink, where Ana has bought one ink, which was
++// sent. Its answers are the ones before the exchange.
++const (
++	sentInk      = "product PEN Pen 1.50\nproduct INK Ink 3.00\nreceive INK 1\nreceive PEN 1\norder Ana\nadd 1 INK 1\nplace 1\nship 1\n"
++	sentInkLines = "order 1\nparcel 1 from MAIN: 1 INK\n"
++)
++
++func TestExchange(t *testing.T) {
++	for _, c := range []struct{ name, script, want string }{
++		{"the example", sentInk + "exchange 1 INK 1 PEN\n",
++			sentInkLines + "refund 3.00\norder 2\nparcel 1 from MAIN: 1 PEN\n"},
++		{"the same product", "product INK Ink 3.00\nreceive INK 1\norder Ana\nadd 1 INK 1\nplace 1\nship 1\n" +
++			"exchange 1 INK 1 INK\n",
++			sentInkLines + "refund 3.00\norder 2\nparcel 1 from MAIN: 1 INK\n"},
++		{"the new order goes before one that waits", sentInk +
++			"order Bo\nadd 2 INK 1\nplace 2\nexchange 1 INK 1 PEN\nstock\n",
++			sentInkLines + "order 2\norder 2 waits for INK\n" +
++				"refund 3.00\norder 3\nparcel 1 from MAIN: 1 PEN\norder 2 placed\nINK 1 (1 reserved)\nPEN 0\n"},
++		{"the refund counts before the limit", sentInk + "limit Ana 3.00\nexchange 1 INK 1 PEN\nbalance Ana\n",
++			sentInkLines + "refund 3.00\norder 2\nparcel 1 from MAIN: 1 PEN\nAna owes 1.50\n"},
++		{"over the limit", sentInk + "limit Ana 1.00\nexchange 1 INK 1 PEN\nbalance Ana\n",
++			sentInkLines + "error: Ana would owe 1.50, over 1.00\nAna owes 3.00\n"},
++		{"no order", "exchange 9 INK 1 PEN\n", "error: no order 9\n"},
++		{"a draft is not sent", "product PEN Pen 1.50\nproduct INK Ink 3.00\norder Ana\nexchange 1 INK 1 PEN\n",
++			"order 1\nerror: order 1 is draft\n"},
++		{"no line of the goods", sentInk + "exchange 1 PEN 1 INK\n", sentInkLines + "error: order 1 has no PEN\n"},
++		{"more than was sent", sentInk + "exchange 1 INK 2 PEN\n", sentInkLines + "error: not enough INK was sent\n"},
++		{"no other product", sentInk + "exchange 1 INK 1 NOPE\n", sentInkLines + "error: no product NOPE\n"},
++		{"the goods are by the unit", sentInk + "exchange 1 INK 0.5 PEN\n",
++			sentInkLines + "error: INK is sold by the unit\n"},
++		{"the other is by the unit", "product CHEESE Cheese 10.00 kg\nproduct INK Ink 3.00\nreceive CHEESE 2\n" +
++			"order Ana\nadd 1 CHEESE 1\nplace 1\nship 1\nexchange 1 CHEESE 0.5 INK\n",
++			"order 1\nparcel 1 from MAIN: 1 kg CHEESE\nerror: INK is sold by the unit\n"},
++		{"not enough of the other", "product PEN Pen 1.50\nproduct INK Ink 3.00\nreceive INK 1\n" +
++			"order Ana\nadd 1 INK 1\nplace 1\nship 1\nexchange 1 INK 1 PEN\n",
++			sentInkLines + "error: not enough PEN\n"},
++		{"it is all or nothing", sentInk + "exchange 1 INK 1 PEN\nexchange 1 INK 1 PEN\nshow 1\nstock\n",
++			sentInkLines + "refund 3.00\norder 2\nparcel 1 from MAIN: 1 PEN\n" +
++				"error: not enough INK was sent\n" +
++				"order 1 Ana: shipped\n  1 x INK Ink 3.00 = 3.00\ntotal 3.00\nparcel 1 from MAIN: 1 INK\nreturned 1 INK 3.00\n" +
++				"INK 1\nPEN 0\n"},
++		{"bad command", sentInk + "exchange 1 INK 1\n", sentInkLines + "error: bad command\n"},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			if got := answers(t, c.script); got != c.want {
++				t.Errorf("got:\n%s\nwant:\n%s", got, c.want)
++			}
++		})
++	}
++}
++
++// snapshot is all that a shop answers, of its orders, stock and money.
++func snapshot(s *shop.Shop) string {
++	var b strings.Builder
++	fmt.Fprint(&b, s.Orders(), s.Accounts(), s.Stock(), s.Purchases(), s.Shortages(), s.Sales(), s.Value(), s.Taxes())
++	for _, o := range s.Orders() {
++		d, _ := s.Order(o.Number)
++		fmt.Fprint(&b, d)
++	}
++	for _, sku := range []shop.SKU{"PEN", "INK"} {
++		_, moves, _ := s.History(sku)
++		fmt.Fprint(&b, moves)
++	}
++	return b.String()
++}
++
++// randomLine is a command with random arguments, most of them of the right
++// form, so that many of them answer something and not an error.
++func randomLine(r *rand.Rand) string {
++	n := 1 + r.Intn(3)
++	skus := []string{"PEN", "INK"}
++	sku, other := skus[r.Intn(2)], skus[r.Intn(2)]
++	owner := []string{"Ana", "Bo"}[r.Intn(2)]
++	warehouse := []string{"", " SOUTH"}[r.Intn(2)]
++	switch r.Intn(10) {
++	case 0:
++		return fmt.Sprintf("receive %s %d%s", sku, 1+r.Intn(3), warehouse)
++	case 1:
++		return "order " + owner
++	case 2:
++		return fmt.Sprintf("add %d %s %d", n, sku, 1+r.Intn(2))
++	case 3:
++		return fmt.Sprintf("place %d", n)
++	case 4:
++		return fmt.Sprintf("ship %d%s", n, warehouse)
++	case 5:
++		return fmt.Sprintf("return %d %s 1%s", n, sku, warehouse)
++	case 6:
++		return fmt.Sprintf("cancel %d", n)
++	default:
++		return fmt.Sprintf("exchange %d %s 1 %s", n, sku, other)
++	}
++}
++
++// With random commands, a command that answers an error changes nothing, and
++// what is in the warehouses is what the history says.
++func TestRandomCommands(t *testing.T) {
++	exchanged := 0
++	for run := range 300 {
++		random := rand.New(rand.NewSource(int64(run)))
++		s := shop.New()
++		for _, setup := range []string{"product PEN Pen 1.50", "product INK Ink 3.00", "warehouse SOUTH"} {
++			command, err := Parse(setup)
++			if err != nil {
++				t.Fatal(err)
++			}
++			command.Run(s)
++		}
++		for step := range 60 {
++			line := randomLine(random)
++			before := snapshot(s)
++			var answer Answer
++			command, err := Parse(line)
++			if err != nil {
++				answer = Answer{Err: err}
++			} else {
++				answer = command.Run(s)
++			}
++			if strings.HasPrefix(line, "exchange") && answer.Err == nil {
++				exchanged++
++			}
++			if answer.Err != nil && snapshot(s) != before {
++				t.Fatalf("run %d, step %d: %q answered %v and changed the shop", run, step, line, answer.Err)
++			}
++			for _, p := range s.Stock() {
++				_, moves, _ := s.History(p.SKU)
++				var sum shop.Qty
++				for _, m := range moves {
++					sum += m.Qty
++				}
++				if sum != p.Total.OnHand || p.Total.Reserved < 0 || p.Total.Reserved > p.Total.OnHand {
++					t.Fatalf("run %d, step %d: after %q, %s has %v in stock and %v by the history",
++						run, step, line, p.SKU, p.Total, sum)
++				}
++			}
++		}
++	}
++	if exchanged == 0 {
++		t.Fatal("no random exchange succeeded, so the random commands test nothing of them")
++	}
++	t.Logf("%d random exchanges succeeded", exchanged)
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/orders.go new/internal/script/orders.go
+--- base/a/internal/script/orders.go	2026-12-22 17:32:17.850273732 -0300
++++ new/internal/script/orders.go	2026-12-22 17:51:45.141729851 -0300
+@@ -147,3 +147,16 @@
+ 	}
+ 	return lines
+ }
++
++func readExchange(a *args) action {
++	n, sku, qty, other := a.order(), a.sku(), a.qty(), a.sku()
++	return func(s *shop.Shop) ([]string, error) {
++		x, err := s.Exchange(n, sku, qty, other)
++		if err != nil {
++			return nil, err
++		}
++		lines := []string{fmt.Sprintf("refund %s", x.Refund), fmt.Sprintf("order %d", x.Order)}
++		lines = append(lines, parcelLines(x.Parcels)...)
++		return append(lines, placedLines(x.Placed)...), nil
++	}
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/customer.go new/internal/shop/customer.go
+--- base/a/internal/shop/customer.go	2026-12-22 17:30:24.350910940 -0300
++++ new/internal/shop/customer.go	2026-12-22 17:51:45.141692822 -0300
+@@ -35,12 +35,13 @@
+ 	return owed
+ }
+ 
+-// checkLimit is an error if the customer may not owe this much more.
+-func (c *customer) checkLimit(more Money) error {
++// checkLimit is an error if the customer would owe more than their limit once
++// they have `more` more to pay for, and `given` less, given back for returns.
++func (c *customer) checkLimit(more, given Money) error {
+ 	if c.limit == nil {
+ 		return nil
+ 	}
+-	if owed := c.owes() + more; owed > *c.limit {
++	if owed := c.owes() - given + more; owed > *c.limit {
+ 		return fmt.Errorf("%s would owe %s, over %s", c.name, owed, *c.limit)
+ 	}
+ 	return nil
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/exchange.go new/internal/shop/exchange.go
+--- base/a/internal/shop/exchange.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/shop/exchange.go	2026-12-22 17:51:45.127076394 -0300
+@@ -0,0 +1,57 @@
++package shop
++
++import "fmt"
++
++// Exchanged is what an exchange did.
++type Exchanged struct {
++	Refund  Money         // what is given back for the goods that came back
++	Order   OrderNumber   // the new order, which is sent
++	Parcels []Parcel      // of the new order
++	Placed  []OrderNumber // the orders that were waiting and are now placed
++}
++
++// Exchange takes back qty of a product of an order, and makes a new order of the
++// same customer with qty of another product, which is placed and sent before any
++// order that waits. Its errors are those of [Shop.Return], then those of adding
++// the other product to a draft, then those of [Shop.Place], and last, if the new
++// order would have to wait, that of not having enough of the other product. If
++// it fails, it changes nothing.
++func (s *Shop) Exchange(n OrderNumber, sku SKU, qty Qty, other SKU) (Exchanged, error) {
++	o, err := s.order(n)
++	if err != nil {
++		return Exchanged{}, err
++	}
++	l, err := o.checkReturn(sku, qty)
++	if err != nil {
++		return Exchanged{}, err
++	}
++	refund := o.refundFor(l, qty)
++
++	p, err := s.product(other)
++	if err != nil {
++		return Exchanged{}, err
++	}
++	if err := p.checkQty(qty); err != nil {
++		return Exchanged{}, err
++	}
++	// The new order as it would be once the goods that came back are in stock.
++	draft := &order{customer: o.customer, state: Draft, lines: []*line{{product: p, qty: qty}}}
++	today := s.termsToday(draft)
++	if err := o.customer.checkLimit(today.bill(draft.lines).Total, refund); err != nil {
++		return Exchanged{}, err
++	}
++	free := p.total().free()
++	if sku == other {
++		free += qty
++	}
++	if free < qty {
++		return Exchanged{}, fmt.Errorf("not enough %s", other)
++	}
++
++	// Nothing above fails from here on, so the changes are made in order.
++	s.giveBack(o, l, qty, Main)
++	fresh := s.newOrder(o.customer)
++	fresh.lines, fresh.fixed = draft.lines, &today
++	s.reserve(fresh)
++	return Exchanged{Refund: refund, Order: fresh.number, Parcels: s.shipAll(fresh), Placed: s.placeWaiting()}, nil
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/order.go new/internal/shop/order.go
+--- base/a/internal/shop/order.go	2026-12-22 17:32:17.858273757 -0300
++++ new/internal/shop/order.go	2026-12-22 17:51:45.141621839 -0300
+@@ -68,10 +68,15 @@
+ 		c = &customer{name: customerName}
+ 		s.customers[customerName] = c
+ 	}
++	return s.newOrder(c).number
++}
++
++// newOrder adds a draft with no lines for a customer.
++func (s *Shop) newOrder(c *customer) *order {
+ 	o := &order{number: OrderNumber(len(s.orders) + 1), customer: c, state: Draft}
+ 	s.orders = append(s.orders, o)
+ 	c.orders = append(c.orders, o)
+-	return o.number
++	return o
+ }
+ 
+ // Add puts more of a product in a draft.
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/place.go new/internal/shop/place.go
+--- base/a/internal/shop/place.go	2026-12-22 17:30:24.361910975 -0300
++++ new/internal/shop/place.go	2026-12-22 17:51:45.141709590 -0300
+@@ -16,7 +16,7 @@
+ 		return "", fmt.Errorf("order %d is empty", n)
+ 	}
+ 	today := s.termsToday(o)
+-	if err := o.customer.checkLimit(today.bill(o.lines).Total); err != nil {
++	if err := o.customer.checkLimit(today.bill(o.lines).Total, 0); err != nil {
+ 		return "", err
+ 	}
+ 
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/return.go new/internal/shop/return.go
+--- base/a/internal/shop/return.go	2026-12-22 17:32:17.832180286 -0300
++++ new/internal/shop/return.go	2026-12-22 17:51:45.124076384 -0300
+@@ -15,27 +15,47 @@
+ 	if err := s.checkWarehouse(w); err != nil {
+ 		return 0, nil, err
+ 	}
++	l, err := o.checkReturn(sku, qty)
++	if err != nil {
++		return 0, nil, err
++	}
++	return s.giveBack(o, l, qty, w), s.placeWaiting(), nil
++}
++
++// checkReturn is an error if qty more of a product of an order cannot be taken
++// back; if not, it returns the line of that product.
++func (o *order) checkReturn(sku SKU, qty Qty) (*line, error) {
+ 	if !o.state.hasSent() {
+-		return 0, nil, o.is()
++		return nil, o.is()
+ 	}
+ 	i := o.index(sku)
+ 	if i < 0 {
+-		return 0, nil, o.hasNo(sku)
++		return nil, o.hasNo(sku)
+ 	}
+ 	l := o.lines[i]
+ 	if err := l.product.checkQty(qty); err != nil {
+-		return 0, nil, err
++		return nil, err
+ 	}
+ 	if l.returned+qty > l.sent {
+-		return 0, nil, fmt.Errorf("not enough %s was sent", sku)
++		return nil, fmt.Errorf("not enough %s was sent", sku)
+ 	}
++	return l, nil
++}
++
++// refundFor is what is given back for a line when qty more of it come back.
++func (o *order) refundFor(l *line, qty Qty) Money {
++	paid := o.fixed.bill(o.lines).Lines[slices.Index(o.lines, l)].paid()
++	return paid.share(l.returned+qty, l.qty) - l.refunded
++}
+ 
+-	paid := o.fixed.bill(o.lines).Lines[i].paid()
++// giveBack takes back qty of a line, which has been checked, into a warehouse,
++// and returns what is given back for it.
++func (s *Shop) giveBack(o *order, l *line, qty Qty, w WarehouseName) Money {
++	refund := o.refundFor(l, qty)
+ 	l.returned += qty
+-	refund := paid.share(l.returned, l.qty) - l.refunded
+ 	l.refunded += refund
+-	l.product.change(w, qty, Cause{"return", int(n)})
+-	return refund, s.placeWaiting(), nil
++	l.product.change(w, qty, Cause{"return", int(o.number)})
++	return refund
+ }
+ 
+ func (o *order) hasReturns() bool {
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/send.go new/internal/shop/send.go
+--- base/a/internal/shop/send.go	2026-12-22 17:30:24.361910975 -0300
++++ new/internal/shop/send.go	2026-12-22 17:51:45.141672545 -0300
+@@ -22,13 +22,19 @@
+ 	if !o.canShip() {
+ 		return nil, o.is()
+ 	}
++	return s.shipAll(o), nil
++}
++
++// shipAll sends all that is left to send of a placed or sending order, a parcel
++// from each warehouse that has some.
++func (s *Shop) shipAll(o *order) []Parcel {
+ 	var sent []Parcel
+ 	for _, w := range s.warehouses {
+ 		if parcel, ok := o.send(w); ok {
+ 			sent = append(sent, parcel)
+ 		}
+ 	}
+-	return sent, nil
++	return sent
+ }
+ 
+ // ShipFrom sends what an order has reserved in a warehouse.

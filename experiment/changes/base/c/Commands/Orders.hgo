@@ -1,0 +1,125 @@
+-- The commands of docs/orders.md that change an order.
+module Commands.Orders (newOrder, addLine, removeLine, useCode, place, ship, cancel, takeBack) where
+
+import Commands.Checks
+import Commands.OrderText (parcelLine)
+import Commands.Problem
+import Commands.Reserving
+import Data.List (find, partition)
+import qualified Data.Map as Map
+import qualified Data.Sequence as Seq
+import Shop.Amounts
+import Shop.Billing
+import Shop.Names
+import Shop.Order
+import Shop.State
+import qualified Shop.Stock as Stock
+import Shop.Stock (Reason (..))
+
+newOrder :: Customer -> Shop -> Outcome
+newOrder customer shop = Right (putOrder n order (putAccount customer account shop), ["order " ++ show n.number])
+  where
+    n = OrderId (Map.size shop.orders + 1)
+    order = Order {customer, phase = Writing (Basket {wanted = [], code = Nothing})}
+    account = Map.findWithDefault newAccount customer shop.accounts
+
+addLine :: OrderId -> Sku -> Quantity -> Shop -> Outcome
+addLine n sku quantity shop = do
+  order <- findOrder shop n
+  p <- findProduct shop sku
+  fits sku p.measure quantity
+  basket <- basketOf n order
+  silently (putOrder n order {phase = Writing (addItem sku quantity basket)} shop)
+
+removeLine :: OrderId -> Sku -> Shop -> Outcome
+removeLine n sku shop = do
+  order <- findOrder shop n
+  basket <- basketOf n order
+  any ((== sku) . fst) basket.wanted `orElse` OrderLacks n sku
+  silently (putOrder n order {phase = Writing basket {wanted = filter ((/= sku) . fst) basket.wanted}} shop)
+
+useCode :: OrderId -> Maybe CodeName -> Shop -> Outcome
+useCode n code shop = do
+  order <- findOrder shop n
+  forM_ code (\c -> Map.member c shop.codes `orElse` NoCode c)
+  basket <- basketOf n order
+  silently (putOrder n order {phase = Writing basket {code}} shop)
+
+place :: OrderId -> Shop -> Outcome
+place n shop = do
+  order <- findOrder shop n
+  basket <- basketOf n order
+  not (null basket.wanted) `orElse` OrderIsEmpty n
+  account <- findAccount shop order.customer
+  let bill = billOf shop order
+      debt = account.balance + total bill
+  forM_ account.limit (\limit -> debt <= limit `orElse` OverLimit order.customer debt limit)
+  Right (reserveOrQueue n order bill shop)
+
+-- Sends what the order has reserved in that warehouse, or in all of them, a parcel from each that has some.
+ship :: OrderId -> Maybe Warehouse -> Shop -> Outcome
+ship n only shop = do
+  order <- findOrder shop n
+  mapM_ (checkWarehouse shop) only
+  (bill, dispatch) <- activeWhen (not . null . (.pending)) n order
+  forM_ only (\w -> any ((== w) . fst) dispatch.pending `orElse` NothingIn n w)
+  let from = maybe shop.warehouses pure only
+      (leaving, staying) = partition ((`elem` from) . fst) dispatch.pending
+      parcels = [Parcel {warehouse = w, loads} | w <- from, let loads = [load | (at, load) <- leaving, at == w], not (null loads)]
+      after = dispatch {pending = staying, parcels = dispatch.parcels ++ parcels}
+  Right
+    ( onLoads (Stock.leave (ByShip n)) leaving (putOrder n order {phase = Active bill after} shop)
+    , zipWith parcelLine [length dispatch.parcels + 1 ..] parcels
+    )
+
+cancel :: OrderId -> Shop -> Outcome
+cancel n shop = do
+  order <- findOrder shop n
+  let become phase = putOrder n order {phase} shop
+  case order.phase of
+    Writing _ -> silently (become (Ended (billOf shop order)))
+    Queued bill -> silently (become (Ended bill)) {queue = Seq.filter (/= n) shop.queue}
+    Active bill dispatch
+      | null dispatch.pending -> Left (wrongStage n order)
+      | null dispatch.parcels -> silently (onLoads Stock.release dispatch.pending (become (Ended bill)))
+      | not (Map.null dispatch.returns) -> Left (OrderHasReturns n)
+      | otherwise ->
+          silently
+            (onLoads Stock.release dispatch.pending (become (Active (keeping (sentOf dispatch) bill) dispatch {pending = []})))
+    Ended _ -> Left (wrongStage n order)
+
+-- The return command.
+takeBack :: OrderId -> Sku -> Quantity -> Warehouse -> Shop -> Outcome
+takeBack n sku quantity warehouse shop = do
+  order <- findOrder shop n
+  checkWarehouse shop warehouse
+  (bill, dispatch) <- activeWhen (not . null . (.parcels)) n order
+  line <- find ((== sku) . (.item.sku)) bill.lines `orFail` OrderLacks n sku
+  fits sku line.item.measure quantity
+  let before = returnedOf dispatch sku
+      back = before.quantity + quantity
+      refunded = partOf paidFor line back
+      returns = Map.insert sku (Returned {quantity = back, refunded}) dispatch.returns
+  back <= sentOf dispatch sku `orElse` NotEnoughSent sku
+  Right
+    ( onStock sku (Stock.enter (ByReturn n) quantity warehouse) (putOrder n order {phase = Active bill dispatch {returns}} shop)
+    , ["refund " ++ writeMoney (refunded - before.refunded)]
+    )
+
+wrongStage :: OrderId -> Order -> Problem
+wrongStage n order = OrderIs n (stage order)
+
+basketOf :: OrderId -> Order -> Either Problem Basket
+basketOf n order = case order.phase of
+  Writing basket -> Right basket
+  _ -> Left (wrongStage n order)
+
+-- What an order that was placed has, if this holds of what it sends.
+activeWhen :: (Dispatch -> Bool) -> OrderId -> Order -> Either Problem (Bill, Dispatch)
+activeWhen holds n order = case order.phase of
+  Active bill dispatch | holds dispatch -> Right (bill, dispatch)
+  _ -> Left (wrongStage n order)
+
+-- The same change to the stock of each load, where it is.
+onLoads :: (Quantity -> Warehouse -> Stock.Stock -> Stock.Stock) -> [(Warehouse, Load)] -> Shop -> Shop
+onLoads f loads shop = foldl' (\s (w, load) -> onStock load.sku (f load.quantity w) s) shop loads

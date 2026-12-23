@@ -1,0 +1,59 @@
+-- The server, asked by a client of its own.
+module ServerTest (answersWhatIsAsked, goesOnFromItsJournal, waitsForAnOrder) where
+
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async
+import qualified Network.HTTP as HTTP
+import Network.HTTP.Server (address, listen)
+import System.Directory (withSystemTempDirectory)
+import Test.QuickCheck
+import qualified Ways.Keeper as Keeper
+import Ways.Server
+
+-- Runs the action with the address of a server that has this journal, and stops it.
+withServer :: Maybe String -> (String -> IO a) -> IO a
+withServer file action = do
+  listener <- orFail <$> listen "127.0.0.1:0"
+  keeper <- orFail <$> Keeper.open file
+  withAsync (serveShop listener keeper) (\_ -> action ("http://" ++ address listener))
+
+orFail :: Either String a -> a
+orFail = either error id
+
+get :: String -> IO (Int, [String])
+get url = (\r -> (r.status, lines r.body)) . orFail <$> HTTP.get url
+
+post :: String -> [String] -> IO [String]
+post server script = (\r -> lines r.body) . orFail <$> HTTP.post (server ++ "/run") "text/plain" (unlines script)
+
+answersWhatIsAsked :: Property
+answersWhatIsAsked = ioProperty (withServer Nothing (\server -> do
+  said <- post server ["product PEN Pen 2.00", "order \"Ana Paz\"", "nothing", "place 7"]
+  answers <- mapM (get . (server ++)) ["/balance/Ana%20Paz", "/order/7", "/orders/lost", "/run", "/stats"]
+  pure
+    ( said === ["order 1", "error: bad command", "error: no order 7"]
+        .&&. answers
+          === [ (200, ["Ana Paz owes nothing"])
+              , (400, ["error: no order 7"])
+              , (400, ["error: bad command"])
+              , (404, ["not found"])
+              , (200, ["requests 1", "commands 4", "errors 2", "1 bad command", "1 no order 7"])
+              ]
+    )))
+
+goesOnFromItsJournal :: Property
+goesOnFromItsJournal = ioProperty (orFail . either (Left . (.message)) Right <$> withSystemTempDirectory "shop" (\directory -> do
+  let file = directory ++ "/journal"
+      kept = "product PEN Pen 2.00\n receive  PEN 3\nreceive INK 1\n"
+  _ <- withServer (Just file) (`post` ["product PEN Pen 2.00", "# no", " receive  PEN 3", "stock", "receive INK 1", "nothing"])
+  _ <- appendFile file "receive PEN 4"
+  again <- withServer (Just file) (\server -> (,) <$> get (server ++ "/stock") <*> get (server ++ "/stats"))
+  journal <- readFile file
+  pure (again === ((200, ["PEN 3"]), (200, ["requests 0", "commands 0", "errors 0"])) .&&. journal === Right kept)))
+
+waitsForAnOrder :: Property
+waitsForAnOrder = ioProperty (withServer Nothing (\server -> do
+  _ <- post server ["product PEN Pen 2.00", "order Ana", "add 1 PEN 1", "place 1"]
+  let receive = threadDelay 100000 *> post server ["receive PEN 1"]
+  ((_, shown), received) <- concurrently (get (server ++ "/order/1/wait")) receive
+  pure (received === ["order 1 placed"] .&&. take 1 shown === ["order 1 Ana: placed"])))

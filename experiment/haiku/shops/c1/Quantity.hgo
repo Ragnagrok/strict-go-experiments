@@ -1,0 +1,43 @@
+-- The quantities of the shop: a QTY is a number of units with up to three decimals, kept in thousandths.
+module Quantity (Qty, readQty, showQty, isWhole) where
+
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Text.Read (readMaybe)
+
+-- A quantity in thousandths of a unit: 2.5 is 2500, and 3 is 3000.
+type Qty = Int
+
+-- A QTY: one to six digits, which do not start with 0 unless they are just a 0; then, if there is a point, a point and
+-- one to three digits. It is above 0. Nothing for any other text.
+readQty :: String -> Maybe Qty
+readQty s = case S.splitOn "." s of
+  [whole] | wholeOk whole -> do
+     w <- readMaybe whole
+     positive (w * 1000)
+  [whole, fraction]
+    | wholeOk whole && fractionOk fraction -> do
+      w <- readMaybe whole
+      f <- readMaybe fraction
+      positive (w * 1000 + f * 10 ^ (3 - S.length fraction))
+  _ -> Nothing
+  where
+    wholeOk w = S.length w >= 1 && S.length w <= 6 && S.all isDigit w && (w == "0" || not (S.isPrefixOf "0" w))
+    fractionOk f = S.length f >= 1 && S.length f <= 3 && S.all isDigit f
+    positive q = if q > 0 then Just q else Nothing
+
+-- Whether a quantity is a whole number of units.
+isWhole :: Qty -> Bool
+isWhole q = q `mod` 1000 == 0
+
+-- A quantity as the shop writes it. One sold by the unit is its whole number. One sold by the kilo has ` kg` after it,
+-- with its decimals as far as they say something: 2.5 kg, 3 kg, 0.125 kg.
+showQty :: Bool -> Qty -> String
+showQty kilo q
+  | kilo = whole ++ decimals ++ " kg"
+  | otherwise = whole
+  where
+    whole = show (q `div` 1000)
+    decimals = if S.null trimmed then "" else "." ++ trimmed
+    trimmed = S.dropWhileEnd (== '0') (S.replicate (3 - S.length digits) "0" ++ digits)
+    digits = show (q `mod` 1000)

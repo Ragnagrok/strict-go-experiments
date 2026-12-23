@@ -1,0 +1,468 @@
+-- What a script of commands writes.
+module ConsoleTest
+  ( writesNothingForNothing, showsStock, showsAnOrder, listsOrders, linesKeepTheirPlace, saysWhatIsWrong, triesErrorsInOrder
+  , failingChangesNothing, draftsFollowTheProducts, placedOrdersKeepTheirTerms, cancelledDraftsKeepTheirTerms, shippingTakesTheStock
+  , cancellingFreesTheStock, neverReservesMoreThanThereIs
+  , countsTaxesAndDiscounts, writesOnlyWhatThereIs, taxIsLeftOut, bulkCountsTheLargestReached, bulkStaysWithTheProduct
+  , saysWhatIsWrongWithCodes, aCodeTakesThePlaceOfAnother, draftsFollowTheDiscounts, settledOrdersKeepTheirBill
+  , showsStockOfWarehouses, movesOnlyWhatIsFree, saysWhatIsWrongWithWarehouses, reservesInWarehouses, sendsInParts, sendsTheRest
+  , cancellingKeepsWhatLeft, cancellingCountsAsAgreed, everyPieceIsSomewhere
+  , roundsTheTaxOfEachLine, refundsWhatWasPaid, returnsGoToAWarehouse, showsReturnsByLine, saysWhatIsWrongWithReturns, returnsWhatACancelLeft
+  , allBackIsAllPaid, returnsAreOwedNoMore, saysWhatIsOwed, listsCustomersByName, saysWhatIsWrongWithCustomers, limitsWhatIsOwed
+  , sellsByTheKilo, countsKilosInBulkAndByTheCent, saysWhatIsWrongWithMeasures, refundsKilos
+  , waitsForWhatIsMissing, placesThoseThatWaitInOrder, waitingKeepsItsTermsAndIsOwed, cancelsOrdersThatWait, returnsAndCancelsPlaceOrders
+  , limitComesBeforeWaiting, nothingWaitsThatCouldBePlaced
+  ) where
+
+import Console
+import qualified Data.String as S
+import Test.QuickCheck
+
+-- What the script writes, after two products, ten APPLE and an order with two of them.
+after :: [String] -> [String]
+after script = drop 1 (lines (run (unlines (setUp ++ script))))
+  where
+    setUp = ["product PEN \"Blue pen\" 2.00", "product APPLE \"Red apple\" 1.50", "receive APPLE 10", "order \"Ana Paz\"", "add 1 APPLE 2"]
+
+writesNothingForNothing :: Property
+writesNothingForNothing = run "" === "" .&&. run "\n  \n# stock\nstock\norders\n" === ""
+
+showsStock :: Property
+showsStock = after ["product A-1 x 1.00", "product A1 x 1.00", "place 1", "stock"] === ["A-1 0", "A1 0", "APPLE 10 (2 reserved)", "PEN 0"]
+
+showsAnOrder :: Property
+showsAnOrder =
+  after ["receive PEN 1", "add 1 PEN 1", "place 1", "show 1"]
+    === ["order 1 Ana Paz: placed", "  2 x APPLE Red apple 1.50 = 3.00", "  1 x PEN Blue pen 2.00 = 2.00", "total 5.00"]
+
+listsOrders :: Property
+listsOrders =
+  after ["order Bo", "place 1", "orders", "orders draft", "orders shipped", "show 2"]
+    === ["order 2", "1 Ana Paz placed 3.00", "2 Bo draft 0.00", "2 Bo draft 0.00", "order 2 Bo: draft", "total 0.00"]
+
+linesKeepTheirPlace :: Property
+linesKeepTheirPlace =
+  after ["add 1 PEN 1", "add 1 APPLE 1", "show 1", "remove 1 APPLE", "add 1 APPLE 1", "show 1"]
+    === [ "order 1 Ana Paz: draft", "  3 x APPLE Red apple 1.50 = 4.50", "  1 x PEN Blue pen 2.00 = 2.00", "total 6.50"
+        , "order 1 Ana Paz: draft", "  1 x PEN Blue pen 2.00 = 2.00", "  1 x APPLE Red apple 1.50 = 1.50", "total 3.50"
+        ]
+
+saysWhatIsWrong :: Property
+saysWhatIsWrong =
+  after ["sell", "receive X 1", "remove 1 PEN", "ship 1", "order Bo", "place 2", "add 2 PEN 1", "place 1", "place 1", "ship 1", "cancel 1", "cancel 2", "cancel 2"]
+    === [ "error: bad command", "error: no product X", "error: order 1 has no PEN", "error: order 1 is draft", "order 2", "error: order 2 is empty"
+        , "error: order 1 is placed", "parcel 1 from MAIN: 2 APPLE", "error: order 1 is shipped", "error: order 2 is cancelled"
+        ]
+
+triesErrorsInOrder :: Property
+triesErrorsInOrder =
+  after ["place 1", "add 7 X 1", "add 1 X 1", "add 1 PEN 1", "remove 7 X", "remove 1 X", "place 7", "ship 7", "cancel 7", "show 7", "add 7 X 0"]
+    === [ "error: no order 7", "error: no product X", "error: order 1 is placed", "error: no order 7", "error: order 1 is placed"
+        , "error: no order 7", "error: no order 7", "error: no order 7", "error: no order 7", "error: bad command"
+        ]
+
+failingChangesNothing :: Property
+failingChangesNothing =
+  after ["limit \"Ana Paz\" 0.00", "place 1", "stock", "orders"] === ["error: Ana Paz would owe 3.00, over 0.00", "APPLE 10", "PEN 0", "1 Ana Paz draft 3.00"]
+
+draftsFollowTheProducts :: Property
+draftsFollowTheProducts =
+  after ["product APPLE Pear 1.00", "show 1", "stock"] === ["order 1 Ana Paz: draft", "  2 x APPLE Pear 1.00 = 2.00", "total 2.00", "APPLE 10", "PEN 0"]
+
+placedOrdersKeepTheirTerms :: Property
+placedOrdersKeepTheirTerms =
+  after ["place 1", "product APPLE Pear 1.00", "orders", "ship 1", "orders", "order Bo", "add 2 APPLE 1", "place 2", "product APPLE Fig 9.00", "cancel 2", "show 2"]
+    === ["1 Ana Paz placed 3.00", "parcel 1 from MAIN: 2 APPLE", "1 Ana Paz shipped 3.00", "order 2", "order 2 Bo: cancelled", "  1 x APPLE Pear 1.00 = 1.00", "total 1.00"]
+
+cancelledDraftsKeepTheirTerms :: Property
+cancelledDraftsKeepTheirTerms =
+  after ["product APPLE Pear 1.00", "cancel 1", "product APPLE Fig 9.00", "show 1"]
+    === ["order 1 Ana Paz: cancelled", "  2 x APPLE Pear 1.00 = 2.00", "total 2.00"]
+
+shippingTakesTheStock :: Property
+shippingTakesTheStock = after ["place 1", "ship 1", "stock"] === ["parcel 1 from MAIN: 2 APPLE", "APPLE 8", "PEN 0"]
+
+-- A draft reserved nothing, so cancelling one frees nothing.
+cancellingFreesTheStock :: Property
+cancellingFreesTheStock =
+  after ["place 1", "order Bo", "add 2 APPLE 9", "cancel 2", "stock", "cancel 1", "stock"]
+    === ["order 2", "APPLE 10 (2 reserved)", "PEN 0", "APPLE 10", "PEN 0"]
+
+-- Orders of one product are placed while what is free is enough for them.
+neverReservesMoreThanThereIs :: Positive Int -> [Positive Int] -> Property
+neverReservesMoreThanThereIs (Positive there) wanted =
+  last (lines (run (unlines (["product A a 1.00", "receive A " ++ show there] ++ concat (zipWith order [1 ..] wanted) ++ ["stock"]))))
+    === Just ("A " ++ show there ++ (if taken > 0 then " (" ++ show taken ++ " reserved)" else ""))
+  where
+    order number (Positive n) = ["order Bo", "add " ++ show number ++ " A " ++ show n, "place " ++ show number]
+    taken = foldl (\sofar (Positive n) -> if sofar + n <= there then sofar + n else sofar) 0 wanted
+
+-- Taxes and discounts
+
+countsTaxesAndDiscounts :: Property
+countsTaxesAndDiscounts =
+  after
+    [ "receive APPLE 10", "receive PEN 1", "product APPLE \"Red apple\" 1.50 10%", "product PEN \"Blue pen\" 2.00 21%", "bulk APPLE 12 1.25"
+    , "add 1 APPLE 10", "add 1 PEN 1", "code SPRING 10%", "use 1 SPRING", "place 1", "show 1", "orders"
+    ]
+    === [ "order 1 Ana Paz: placed", "  12 x APPLE Red apple 1.25 = 15.00", "  1 x PEN Blue pen 2.00 = 2.00", "code SPRING -1.70", "net 15.30"
+        , "tax 10% 1.35", "tax 21% 0.38", "total 17.03", "1 Ana Paz placed 17.03"
+        ]
+
+-- A tax with no code, a code with no tax, and both when they come to nothing.
+writesOnlyWhatThereIs :: Property
+writesOnlyWhatThereIs =
+  after ["product APPLE a 1.50 10%", "show 1", "product APPLE a 1.50", "code C 0.50", "use 1 C", "show 1", "code C 1% PEN", "show 1", "product APPLE a 1.50 10%", "code C 100%", "show 1"]
+    === [ "order 1 Ana Paz: draft", "  2 x APPLE a 1.50 = 3.00", "net 3.00", "tax 10% 0.30", "total 3.30"
+        , "order 1 Ana Paz: draft", "  2 x APPLE a 1.50 = 3.00", "code C -0.50", "net 2.50", "total 2.50"
+        , "order 1 Ana Paz: draft", "  2 x APPLE a 1.50 = 3.00", "code C -0.00", "net 3.00", "total 3.00"
+        , "order 1 Ana Paz: draft", "  2 x APPLE a 1.50 = 3.00", "code C -3.00", "net 0.00", "tax 10% 0.00", "total 0.00"
+        ]
+
+taxIsLeftOut :: Property
+taxIsLeftOut = after ["product APPLE a 1.00 50%", "orders", "product APPLE a 1.00", "orders"] === ["1 Ana Paz draft 3.00", "1 Ana Paz draft 2.00"]
+
+bulkCountsTheLargestReached :: Property
+bulkCountsTheLargestReached =
+  after ["bulk APPLE 10 0.50", "bulk APPLE 3 1.00", "orders", "add 1 APPLE 1", "orders", "add 1 APPLE 7", "orders", "bulk APPLE 10 0.60", "orders"]
+    === ["1 Ana Paz draft 3.00", "1 Ana Paz draft 3.00", "1 Ana Paz draft 5.00", "1 Ana Paz draft 6.00"]
+
+bulkStaysWithTheProduct :: Property
+bulkStaysWithTheProduct = after ["bulk APPLE 2 1.00", "product APPLE Pear 9.00", "orders"] === ["1 Ana Paz draft 2.00"]
+
+saysWhatIsWrongWithCodes :: Property
+saysWhatIsWrongWithCodes =
+  after ["bulk X 1 1.00", "code C 1% APPLE Y X", "use 1 C", "use 7 C", "use 7 none", "place 1", "use 1 C", "use 1 none", "code C 1%", "use 1 C"]
+    === [ "error: no product X", "error: no product Y", "error: no code C", "error: no order 7", "error: no order 7", "error: no code C"
+        , "error: order 1 is placed", "error: order 1 is placed"
+        ]
+
+aCodeTakesThePlaceOfAnother :: Property
+aCodeTakesThePlaceOfAnother =
+  after ["code A 1.00", "code B 2.00", "use 1 A", "use 1 B", "orders", "use 1 none", "orders", "show 1"]
+    === ["1 Ana Paz draft 1.00", "1 Ana Paz draft 3.00", "order 1 Ana Paz: draft", "  2 x APPLE Red apple 1.50 = 3.00", "total 3.00"]
+
+draftsFollowTheDiscounts :: Property
+draftsFollowTheDiscounts =
+  after ["code C 1.00", "use 1 C", "code C 50%", "orders", "bulk APPLE 1 1.00", "orders"] === ["1 Ana Paz draft 1.50", "1 Ana Paz draft 1.00"]
+
+-- Placed, shipped, cancelled after it was placed, and cancelled as a draft.
+settledOrdersKeepTheirBill :: Property
+settledOrdersKeepTheirBill =
+  conjoin [after (setUp ++ before ++ changes ++ later ++ ["show 1"]) === sent ++ said state ++ sent | (before, later, state, sent) <- ways]
+  where
+    setUp = ["product APPLE a 1.00 10%", "code C 50%", "use 1 C"]
+    changes = ["product APPLE b 9.00 20%", "bulk APPLE 1 5.00", "code C 0.01"]
+    ways =
+      [ (["place 1"], [], "placed", []), (["place 1"], ["ship 1"], "shipped", ["parcel 1 from MAIN: 2 APPLE"])
+      , (["place 1"], ["cancel 1"], "cancelled", []), (["cancel 1"], [], "cancelled", [])
+      ]
+    said state = ["order 1 Ana Paz: " ++ state, "  2 x APPLE a 1.00 = 2.00", "code C -1.00", "net 1.00", "tax 10% 0.10", "total 1.10"]
+
+-- Warehouses
+
+showsStockOfWarehouses :: Property
+showsStockOfWarehouses =
+  after ["warehouse Z", "warehouse B", "stock", "receive APPLE 4 B", "receive APPLE 1 Z", "place 1", "stock"]
+    === ["APPLE 10", "  MAIN 10", "PEN 0", "APPLE 15 (2 reserved)", "  MAIN 10 (2 reserved)", "  Z 1", "  B 4", "PEN 0"]
+
+movesOnlyWhatIsFree :: Property
+movesOnlyWhatIsFree =
+  after ["warehouse B", "place 1", "move APPLE 9 MAIN B", "move APPLE 9 MAIN MAIN", "move APPLE 8 MAIN MAIN", "move APPLE 8 MAIN B", "stock", "ship 1", "stock"]
+    === [ "error: not enough APPLE in MAIN", "error: not enough APPLE in MAIN", "APPLE 10 (2 reserved)", "  MAIN 2 (2 reserved)", "  B 8", "PEN 0"
+        , "parcel 1 from MAIN: 2 APPLE", "APPLE 8", "  B 8", "PEN 0"
+        ]
+
+saysWhatIsWrongWithWarehouses :: Property
+saysWhatIsWrongWithWarehouses =
+  after
+    [ "warehouse MAIN", "warehouse B", "warehouse B", "receive X 1 Y", "receive PEN 1 Y", "move X 1 Y Z", "move PEN 1 Y Z", "move PEN 1 B Z", "move PEN 1 B MAIN"
+    , "ship 7 Y", "ship 1 Y", "ship 1 B", "place 1", "ship 1 B", "ship 1", "ship 1 B", "cancel 1"
+    ]
+    === [ "error: warehouse MAIN exists", "error: warehouse B exists", "error: no product X", "error: no warehouse Y", "error: no product X", "error: no warehouse Y"
+        , "error: no warehouse Z", "error: not enough PEN in B", "error: no order 7", "error: no warehouse Y", "error: order 1 is draft"
+        , "error: order 1 has nothing in B", "parcel 1 from MAIN: 2 APPLE", "error: order 1 is shipped", "error: order 1 is shipped"
+        ]
+
+-- PEN goes whole to B, though MAIN has some, and APPLE is in no warehouse whole.
+reservesInWarehouses :: Property
+reservesInWarehouses =
+  after ["warehouse B", "receive APPLE 5 B", "receive PEN 2", "receive PEN 3 B", "add 1 APPLE 10", "add 1 PEN 3", "place 1", "stock", "order Bo", "add 2 APPLE 4", "place 2"]
+    === [ "APPLE 15 (12 reserved)", "  MAIN 10 (10 reserved)", "  B 5 (2 reserved)", "PEN 5 (3 reserved)", "  MAIN 2", "  B 3 (3 reserved)"
+        , "order 2", "order 2 waits for APPLE"
+        ]
+
+-- An order of 12 APPLE, ten of them in MAIN, and 3 PEN, in B, with a code and a tax.
+inParts :: [String] -> [String]
+inParts script =
+  after (["warehouse B", "receive APPLE 5 B", "receive PEN 3 B", "product APPLE a 1.50 10%", "bulk APPLE 12 1.00", "code C 13.00", "use 1 C", "add 1 APPLE 10", "add 1 PEN 3", "place 1"] ++ script)
+
+sendsInParts :: Property
+sendsInParts =
+  inParts ["ship 1 B", "orders sending", "stock", "ship 1 B", "show 1", "ship 1 MAIN", "orders sending", "orders shipped"]
+    === [ "parcel 1 from B: 2 APPLE, 3 PEN", "1 Ana Paz sending 5.00", "APPLE 13 (10 reserved)", "  MAIN 10 (10 reserved)", "  B 3", "PEN 0"
+        , "error: order 1 has nothing in B"
+        , "order 1 Ana Paz: sending", "  12 x APPLE a 1.00 = 12.00", "  3 x PEN Blue pen 2.00 = 6.00", "code C -13.00", "net 5.00", "tax 10% 0.00", "total 5.00"
+        , "parcel 1 from B: 2 APPLE, 3 PEN", "parcel 2 from MAIN: 10 APPLE", "1 Ana Paz shipped 5.00"
+        ]
+
+sendsTheRest :: Property
+sendsTheRest =
+  (inParts ["ship 1"] === ["parcel 1 from MAIN: 10 APPLE", "parcel 2 from B: 2 APPLE, 3 PEN"])
+    .&&. (inParts ["ship 1 MAIN", "ship 1"] === ["parcel 1 from MAIN: 10 APPLE", "parcel 2 from B: 2 APPLE, 3 PEN"])
+
+-- PEN never left, and the ten APPLE keep the price of twelve.
+cancellingKeepsWhatLeft :: Property
+cancellingKeepsWhatLeft =
+  inParts ["ship 1 MAIN", "cancel 1", "show 1", "stock", "cancel 1", "ship 1"]
+    === [ "parcel 1 from MAIN: 10 APPLE"
+        , "order 1 Ana Paz: shipped", "  10 x APPLE a 1.00 = 10.00", "code C -10.00", "net 0.00", "tax 10% 0.00", "total 0.00", "parcel 1 from MAIN: 10 APPLE"
+        , "APPLE 5", "  B 5", "PEN 3", "  B 3", "error: order 1 is shipped", "error: order 1 is shipped"
+        ]
+
+-- The code is the one that there was when the order was placed.
+cancellingCountsAsAgreed :: Property
+cancellingCountsAsAgreed =
+  inParts ["product APPLE b 9.00 50%", "bulk APPLE 1 7.00", "code C 1%", "ship 1 B", "cancel 1", "show 1", "orders"]
+    === [ "parcel 1 from B: 2 APPLE, 3 PEN"
+        , "order 1 Ana Paz: shipped", "  2 x APPLE a 1.00 = 2.00", "  3 x PEN Blue pen 2.00 = 6.00", "code C -8.00", "net 0.00", "tax 10% 0.00", "total 0.00"
+        , "parcel 1 from B: 2 APPLE, 3 PEN", "1 Ana Paz shipped 0.00"
+        ]
+
+-- Whatever each warehouse has, sending from B and cancelling the rest leaves nothing reserved, and takes only what left.
+everyPieceIsSomewhere :: Positive Int -> Positive Int -> Positive Int -> Property
+everyPieceIsSomewhere (Positive here) (Positive there) (Positive wanted) =
+  here + there >= wanted ==> filter (S.isPrefixOf "A ") (lines (run (unlines script))) === ["A " ++ show (here + there - sent)]
+  where
+    script =
+      [ "product A a 1.00", "warehouse B", "receive A " ++ show here, "receive A " ++ show there ++ " B", "order Bo", "add 1 A " ++ show wanted
+      , "place 1", "ship 1 B", "cancel 1", "stock"
+      ]
+    sent
+      | here >= wanted = 0
+      | there >= wanted = wanted
+      | otherwise = wanted - here
+
+-- Returns
+
+roundsTheTaxOfEachLine :: Property
+roundsTheTaxOfEachLine =
+  after ["product APPLE a 0.05 10%", "product PEN b 0.05 10%", "remove 1 APPLE", "add 1 APPLE 1", "add 1 PEN 1", "show 1"]
+    === ["order 1 Ana Paz: draft", "  1 x APPLE a 0.05 = 0.05", "  1 x PEN b 0.05 = 0.05", "net 0.10", "tax 10% 0.02", "total 0.12"]
+
+-- Three of 1.00 with 10% off and 21% of tax are 3.27, and what the product costs later does not count.
+refundsWhatWasPaid :: Property
+refundsWhatWasPaid =
+  after
+    [ "product APPLE a 1.00 21%", "code C 10%", "use 1 C", "add 1 APPLE 1", "place 1", "ship 1", "product APPLE a 9.00", "code C 1%"
+    , "return 1 APPLE 1", "return 1 APPLE 1", "show 1", "return 1 APPLE 1", "orders"
+    ]
+    === [ "parcel 1 from MAIN: 3 APPLE", "refund 1.09", "refund 1.09"
+        , "order 1 Ana Paz: shipped", "  3 x APPLE a 1.00 = 3.00", "code C -0.30", "net 2.70", "tax 21% 0.57", "total 3.27", "parcel 1 from MAIN: 3 APPLE"
+        , "returned 2 APPLE 2.18", "refund 1.09", "1 Ana Paz shipped 3.27"
+        ]
+
+returnsGoToAWarehouse :: Property
+returnsGoToAWarehouse =
+  after ["warehouse B", "place 1", "ship 1", "return 1 APPLE 1", "return 1 APPLE 1 B", "stock", "add 1 PEN 1", "order Bo", "add 2 APPLE 10", "place 2", "stock"]
+    === [ "parcel 1 from MAIN: 2 APPLE", "refund 1.50", "refund 1.50", "APPLE 10", "  MAIN 9", "  B 1", "PEN 0", "error: order 1 is shipped", "order 2"
+        , "APPLE 10 (10 reserved)", "  MAIN 9 (9 reserved)", "  B 1 (1 reserved)", "PEN 0"
+        ]
+
+showsReturnsByLine :: Property
+showsReturnsByLine =
+  after ["receive PEN 3", "add 1 PEN 3", "place 1", "ship 1", "return 1 PEN 1", "return 1 APPLE 2", "return 1 PEN 1", "show 1"]
+    === [ "parcel 1 from MAIN: 2 APPLE, 3 PEN", "refund 2.00", "refund 3.00", "refund 2.00"
+        , "order 1 Ana Paz: shipped", "  2 x APPLE Red apple 1.50 = 3.00", "  3 x PEN Blue pen 2.00 = 6.00", "total 9.00", "parcel 1 from MAIN: 2 APPLE, 3 PEN"
+        , "returned 2 APPLE 3.00", "returned 2 PEN 4.00"
+        ]
+
+-- Two APPLE of the twelve left from B, and nothing has from MAIN.
+saysWhatIsWrongWithReturns :: Property
+saysWhatIsWrongWithReturns =
+  inParts
+    [ "return 7 X 1 Y", "return 1 X 1 Y", "return 1 X 1", "ship 1 B", "return 1 X 1", "return 1 APPLE 3", "return 1 APPLE 1", "return 1 APPLE 2"
+    , "cancel 1", "ship 1", "cancel 1", "return 1 APPLE 11"
+    ]
+    === [ "error: no order 7", "error: no warehouse Y", "error: order 1 is placed", "parcel 1 from B: 2 APPLE, 3 PEN", "error: order 1 has no X"
+        , "error: not enough APPLE was sent", "refund 0.00", "error: not enough APPLE was sent", "error: order 1 has returns", "parcel 2 from MAIN: 10 APPLE"
+        , "error: order 1 is shipped", "refund 0.00"
+        ]
+
+-- Once the rest is cancelled, the order has only the ten APPLE that left.
+returnsWhatACancelLeft :: Property
+returnsWhatACancelLeft =
+  inParts ["use 1 none", "ship 1 MAIN", "return 1 PEN 1", "cancel 1", "return 1 PEN 1", "return 1 APPLE 11", "return 1 APPLE 10"]
+    === [ "error: order 1 is placed", "parcel 1 from MAIN: 10 APPLE", "error: not enough PEN was sent", "error: order 1 has no PEN", "error: not enough APPLE was sent"
+        , "refund 0.00"
+        ]
+
+-- However it comes back, nothing is owed at the end.
+allBackIsAllPaid :: Positive Int -> Positive Int -> Positive Int -> [Positive Int] -> Property
+allBackIsAllPaid (Positive cents) (Positive tax) (Positive off) parts =
+  not (null parts) ==> last (lines (run (unlines (setUp ++ ["return 1 A " ++ show n.getPositive | n <- parts] ++ ["balance Bo"])))) === Just "Bo owes nothing"
+  where
+    quantity = show (sum (map (.getPositive) parts))
+    setUp =
+      [ "product A a " ++ show cents ++ ".37 " ++ show (min tax 100) ++ "%", "receive A " ++ quantity, "code C " ++ show (min off 100) ++ "%", "order Bo"
+      , "add 1 A " ++ quantity, "use 1 C", "place 1", "ship 1"
+      ]
+
+-- Accounts
+
+returnsAreOwedNoMore :: Property
+returnsAreOwedNoMore =
+  after ["place 1", "ship 1", "return 1 APPLE 1", "balance \"Ana Paz\"", "pay \"Ana Paz\" 1.50", "return 1 APPLE 1", "balance \"Ana Paz\""]
+    === ["parcel 1 from MAIN: 2 APPLE", "refund 1.50", "Ana Paz owes 1.50", "refund 1.50", "Ana Paz is owed 1.50"]
+
+-- A draft and a cancelled order are not owed, and an order that is cancelled when a part has left is owed for that part.
+saysWhatIsOwed :: Property
+saysWhatIsOwed =
+  after
+    [ "balance \"Ana Paz\"", "place 1", "balance \"Ana Paz\"", "pay \"Ana Paz\" 1.00", "pay \"Ana Paz\" 4.05", "balance \"Ana Paz\"", "cancel 1", "balance \"Ana Paz\""
+    , "warehouse B", "receive PEN 1 B", "order Bo", "add 2 PEN 1", "add 2 APPLE 1", "place 2", "balance Bo", "ship 2 B", "balance Bo", "cancel 2", "balance Bo"
+    , "pay Bo 2.00", "balance Bo"
+    ]
+    === [ "Ana Paz owes nothing", "Ana Paz owes 3.00", "Ana Paz is owed 2.05", "Ana Paz is owed 5.05", "order 2", "Bo owes 3.50", "parcel 1 from B: 1 PEN"
+        , "Bo owes 3.50", "Bo owes 2.00", "Bo owes nothing"
+        ]
+
+listsCustomersByName :: Property
+listsCustomersByName =
+  after ["order bo", "order Zoe", "order \"Ana\"", "order Ana", "order Ñu", "place 1", "pay Zoe 0.10", "customers"]
+    === ["order 2", "order 3", "order 4", "order 5", "order 6", "Ana owes nothing", "Ana Paz owes 3.00", "Zoe is owed 0.10", "bo owes nothing", "Ñu owes nothing"]
+
+saysWhatIsWrongWithCustomers :: Property
+saysWhatIsWrongWithCustomers =
+  after ["pay Ana 1.00", "balance \"ana paz\"", "limit Bo 1.00", "limit Bo none", "customers"]
+    === ["error: no customer Ana", "error: no customer ana paz", "error: no customer Bo", "error: no customer Bo", "Ana Paz owes nothing"]
+
+-- The limit is of all that they owe, and what fails reserves nothing.
+limitsWhatIsOwed :: Property
+limitsWhatIsOwed =
+  after
+    [ "limit \"Ana Paz\" 2.99", "place 1", "stock", "add 1 APPLE 9", "place 1", "remove 1 APPLE", "add 1 APPLE 2", "limit \"Ana Paz\" 3.00", "place 1"
+    , "order \"Ana Paz\"", "add 2 APPLE 1", "place 2", "pay \"Ana Paz\" 1.50", "place 2", "order \"Ana Paz\"", "add 3 APPLE 1", "limit \"Ana Paz\" 0.00", "place 3"
+    , "limit \"Ana Paz\" none", "place 3", "customers"
+    ]
+    === [ "error: Ana Paz would owe 3.00, over 2.99", "APPLE 10", "PEN 0", "error: Ana Paz would owe 16.50, over 2.99", "order 2", "error: Ana Paz would owe 4.50, over 3.00"
+        , "order 3", "error: Ana Paz would owe 4.50, over 0.00", "Ana Paz owes 4.50"
+        ]
+
+-- By the kilo
+
+-- An order of 1.25 kg of FIG, in MAIN, and two PEN, in B, of which the FIG left.
+sellsByTheKilo :: Property
+sellsByTheKilo =
+  after
+    [ "remove 1 APPLE", "product FIG \"Dry fig\" 1.50 kg", "stock", "warehouse B", "receive FIG 8.250", "receive PEN 2 B", "add 1 FIG 1.25", "add 1 PEN 2.0", "place 1"
+    , "stock", "ship 1 MAIN", "return 1 FIG 0.5", "move FIG 2.75 MAIN B", "show 1", "stock"
+    ]
+    === [ "APPLE 10", "FIG 0 kg", "PEN 0"
+        , "APPLE 10", "  MAIN 10", "FIG 8.25 kg (1.25 kg reserved)", "  MAIN 8.25 kg (1.25 kg reserved)", "PEN 2 (2 reserved)", "  B 2 (2 reserved)"
+        , "parcel 1 from MAIN: 1.25 kg FIG", "refund 0.75"
+        , "order 1 Ana Paz: sending", "  1.25 kg x FIG Dry fig 1.50 = 1.88", "  2 x PEN Blue pen 2.00 = 4.00", "total 5.88", "parcel 1 from MAIN: 1.25 kg FIG"
+        , "returned 0.5 kg FIG 0.75"
+        , "APPLE 10", "  MAIN 10", "FIG 7.5 kg", "  MAIN 4.75 kg", "  B 2.75 kg", "PEN 2 (2 reserved)", "  B 2 (2 reserved)"
+        ]
+
+countsKilosInBulkAndByTheCent :: Property
+countsKilosInBulkAndByTheCent =
+  after
+    [ "remove 1 APPLE", "product FIG f 1.01 10% kg", "bulk FIG 0.5 0.99", "code C 50%", "use 1 C", "add 1 FIG 0.499", "orders", "add 1 FIG 0.001", "show 1"
+    , "product FIG g 9.00 kg", "use 1 none", "orders"
+    ]
+    === [ "1 Ana Paz draft 0.28", "order 1 Ana Paz: draft", "  0.5 kg x FIG f 0.99 = 0.50", "code C -0.25", "net 0.25", "tax 10% 0.03", "total 0.28"
+        , "1 Ana Paz draft 0.50"
+        ]
+
+-- After what there is not, and in return after the state; before all the rest.
+saysWhatIsWrongWithMeasures :: Property
+saysWhatIsWrongWithMeasures =
+  after
+    [ "product FIG f 1.00 kg", "product FIG g 2.00", "product PEN p 2.00 5% kg", "receive X 1.5", "receive PEN 1.5 Y", "receive PEN 1.5", "bulk X 1.5 1.00", "bulk PEN 1.5 1.00"
+    , "move PEN 1.5 MAIN Y", "move PEN 1.5 MAIN MAIN", "return 1 APPLE 0.5", "place 1", "add 7 PEN 1.5", "add 1 X 1.5", "add 1 PEN 1.5", "add 1 PEN 1.0"
+    , "return 1 APPLE 0.5", "ship 1", "return 1 APPLE 0.5 Y", "return 1 PEN 0.5", "return 1 APPLE 2.5", "return 1 APPLE 3.0", "stock"
+    ]
+    === map ("error: " ++)
+      [ "FIG is sold by the kilo", "PEN is sold by the unit", "no product X", "no warehouse Y", "PEN is sold by the unit", "no product X", "PEN is sold by the unit"
+      , "no warehouse Y", "PEN is sold by the unit", "order 1 is draft", "no order 7", "no product X", "PEN is sold by the unit", "order 1 is placed"
+      , "order 1 is placed"
+      ]
+      ++ ["parcel 1 from MAIN: 2 APPLE"]
+      ++ map ("error: " ++) ["no warehouse Y", "order 1 has no PEN", "APPLE is sold by the unit", "not enough APPLE was sent"]
+      ++ ["APPLE 8", "FIG 0 kg", "PEN 0"]
+
+-- 0.10 for three parts is 0.03, then 0.07, then all of it.
+refundsKilos :: Property
+refundsKilos =
+  after ["remove 1 APPLE", "product FIG f 0.10 kg", "receive FIG 1", "add 1 FIG 0.999", "place 1", "ship 1", "return 1 FIG 0.333", "return 1 FIG 0.333", "return 1 FIG 0.334", "return 1 FIG 0.333", "stock"]
+    === ["parcel 1 from MAIN: 0.999 kg FIG", "refund 0.03", "refund 0.04", "error: not enough FIG was sent", "refund 0.03", "APPLE 10", "FIG 1 kg", "PEN 0"]
+
+-- Orders that wait
+
+waitsForWhatIsMissing :: Property
+waitsForWhatIsMissing =
+  after
+    [ "add 1 PEN 2", "place 1", "orders waiting", "stock", "show 1", "place 1", "ship 1", "add 1 PEN 1", "return 1 PEN 1", "receive PEN 1", "receive X 1", "receive PEN 1"
+    , "orders waiting", "stock", "receive PEN 9", "ship 1"
+    ]
+    === [ "order 1 waits for PEN", "1 Ana Paz waiting 7.00", "APPLE 10", "PEN 0"
+        , "order 1 Ana Paz: waiting", "  2 x APPLE Red apple 1.50 = 3.00", "  2 x PEN Blue pen 2.00 = 4.00", "total 7.00"
+        , "error: order 1 is waiting", "error: order 1 is waiting", "error: order 1 is waiting", "error: order 1 is waiting", "error: no product X"
+        , "order 1 placed", "APPLE 10 (2 reserved)", "PEN 2 (2 reserved)", "parcel 1 from MAIN: 2 APPLE, 2 PEN"
+        ]
+
+-- Order 3 waits before order 2. Three are enough for order 2 but not for order 3, and order 1 takes from what order 4 needs.
+placesThoseThatWaitInOrder :: Property
+placesThoseThatWaitInOrder =
+  after
+    ["order A", "order B", "order C", "add 2 PEN 3", "add 3 PEN 4", "add 4 PEN 1", "place 3", "place 2", "place 4", "receive PEN 3", "receive PEN 5", "orders placed"]
+    === ["order 2", "order 3", "order 4", "order 3 waits for PEN", "order 2 waits for PEN", "order 4 waits for PEN", "order 2 placed", "order 3 placed", "order 4 placed", "2 A placed 6.00", "3 B placed 8.00", "4 C placed 2.00"]
+
+waitingKeepsItsTermsAndIsOwed :: Property
+waitingKeepsItsTermsAndIsOwed =
+  after
+    [ "add 1 APPLE 9", "code C 1.50", "use 1 C", "place 1", "product APPLE Pear 9.00 10%", "bulk APPLE 1 5.00", "code C 1%", "balance \"Ana Paz\"", "limit \"Ana Paz\" 0.00"
+    , "receive APPLE 1", "show 1", "balance \"Ana Paz\""
+    ]
+    === [ "order 1 waits for APPLE", "Ana Paz owes 15.00", "order 1 placed"
+        , "order 1 Ana Paz: placed", "  11 x APPLE Red apple 1.50 = 16.50", "code C -1.50", "net 15.00", "total 15.00", "Ana Paz owes 15.00"
+        ]
+
+cancelsOrdersThatWait :: Property
+cancelsOrdersThatWait =
+  after ["add 1 APPLE 9", "place 1", "product APPLE Pear 9.00", "cancel 1", "customers", "receive APPLE 5", "show 1", "stock", "cancel 1"]
+    === [ "order 1 waits for APPLE", "Ana Paz owes nothing", "order 1 Ana Paz: cancelled", "  11 x APPLE Red apple 1.50 = 16.50", "total 16.50", "APPLE 15", "PEN 0"
+        , "error: order 1 is cancelled"
+        ]
+
+-- The one placed goes after the refund, and what a move does is not looked at, for it leaves the same free.
+returnsAndCancelsPlaceOrders :: Property
+returnsAndCancelsPlaceOrders =
+  after
+    [ "warehouse B", "place 1", "ship 1", "order Bo", "add 2 APPLE 9", "place 2", "order Cy", "add 3 APPLE 9", "place 3", "move APPLE 1 MAIN B", "return 1 APPLE 1 B", "stock"
+    , "cancel 2", "return 1 APPLE 1", "stock"
+    ]
+    === [ "parcel 1 from MAIN: 2 APPLE", "order 2", "order 2 waits for APPLE", "order 3", "order 3 waits for APPLE", "refund 1.50", "order 2 placed"
+        , "APPLE 9 (9 reserved)", "  MAIN 7 (7 reserved)", "  B 2 (2 reserved)", "PEN 0"
+        , "order 3 placed", "refund 1.50", "APPLE 10 (9 reserved)", "  MAIN 8 (7 reserved)", "  B 2 (2 reserved)", "PEN 0"
+        ]
+
+-- When both are so, only the limit is written, and the order is still a draft.
+limitComesBeforeWaiting :: Property
+limitComesBeforeWaiting =
+  after ["add 1 APPLE 9", "limit \"Ana Paz\" 16.49", "place 1", "orders", "limit \"Ana Paz\" 16.50", "place 1", "order \"Ana Paz\"", "add 2 APPLE 1", "place 2"]
+    === ["error: Ana Paz would owe 16.50, over 16.49", "1 Ana Paz draft 16.50", "order 1 waits for APPLE", "order 2", "error: Ana Paz would owe 18.00, over 16.50"]
+
+-- Whatever arrives, what the first of those that still wait needs is more than what is free.
+nothingWaitsThatCouldBePlaced :: [Positive Int] -> [Positive Int] -> Property
+nothingWaitsThatCouldBePlaced wanted arrivals = [n | n <- waiting, n <= free] === [] .&&. property (free >= 0)
+  where
+    sizes = map (.getPositive) wanted
+    arrived = map (.getPositive) arrivals
+    order (number, n) = ["order Bo", "add " ++ show number ++ " A " ++ show n, "place " ++ show number]
+    script = "product A a 1.00" : concatMap order (zip [1 :: Int ..] sizes) ++ ["receive A " ++ show n | n <- arrived]
+    listed state = [n | [number, _, _, _] <- map words (lines (run (unlines (script ++ ["orders " ++ state])))), S.all (`elem` "0123456789") number, (i, n) <- zip [1 :: Int ..] sizes, show i == number]
+    waiting = listed "waiting"
+    free = sum arrived - sum (listed "placed")

@@ -1,0 +1,12 @@
+error: supplier Acme exists
+purchase 1
+purchase 2
+error: no supplier Bolt
+1 Acme arriving 10 kg APPLE at 0.80 (4 kg arrived)
+2 Acme asked 5 kg APPLE at 0.90
+error: purchase 1 has only 6 kg left
+error: purchase 1 is arrived
+1 Acme arrived 10 kg APPLE at 0.80
+2 Acme dropped 5 kg APPLE at 0.90
++4 kg MAIN arrive 1
++6 kg MAIN arrive 1

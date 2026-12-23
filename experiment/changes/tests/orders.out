@@ -1,0 +1,18 @@
+order 1
+error: order 1 has no INK
+error: order 1 is placed
+order 1 Ana: placed
+  2 x PEN Blue pen 2.00 = 4.00
+total 4.00
+1 Ana placed 4.00
+parcel 1 from MAIN: 2 PEN
+refund 2.00
+order 1 Ana: shipped
+  2 x PEN Blue pen 2.00 = 4.00
+total 4.00
+parcel 1 from MAIN: 2 PEN
+returned 1 PEN 2.00
+order 2
+error: order 2 is empty
+2 Bo cancelled 0.00
+error: no order 9

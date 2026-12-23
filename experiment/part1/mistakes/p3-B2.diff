@@ -1,0 +1,23 @@
+diff -ru right/p3/internal/shop/bill.go p3-B2/internal/shop/bill.go
+--- right/p3/internal/shop/bill.go	2026-12-22 13:50:39.025850837 -0300
++++ p3-B2/internal/shop/bill.go	2026-12-22 14:04:04.913256415 -0300
+@@ -20,15 +20,15 @@
+ type code struct {
+ 	name     CodeName
+ 	discount Discount
+-	only     []SKU // the products it is for; with none, it is for all
++	only     []SKU // the products it is for
+ }
+ 
+ func (c *code) isFor(sku SKU) bool {
+-	return len(c.only) == 0 || slices.Contains(c.only, sku)
++	return slices.Contains(c.only, sku)
+ }
+ 
+-// SetCode makes a code for a discount on some products or, with none, on all.
+-// It takes the place of the one with the same name.
++// SetCode makes a code for a discount on some products. It takes the place of
++// the one with the same name.
+ func (s *Shop) SetCode(name CodeName, d Discount, only []SKU) error {
+ 	for _, sku := range only {
+ 		if _, err := s.product(sku); err != nil {

@@ -1,0 +1,96 @@
+-- Customers: what they owe, what they have paid, what is given back, and the limit that each may owe.
+module AccountsTest (balanceFollowsPayments, unknownCustomersAreErrors, limitStopsAPlace, badAccountCommands, returnsLowerWhatIsOwed) where
+
+import Shop
+import Test.QuickCheck
+
+balanceFollowsPayments :: Property
+balanceFollowsPayments =
+  run (unlines
+    [ "product PEN \"Pen\" 2.00"
+    , "receive PEN 10"
+    , "order Ana"
+    , "add 1 PEN 3"
+    , "place 1"
+    , "balance Ana"
+    , "pay Ana 1.00"
+    , "balance Ana"
+    , "pay Ana 5.00"
+    , "balance Ana"
+    , "pay Ana 1.00"
+    , "balance Ana"
+    , "order Bo"
+    , "customers"
+    , "orders"
+    ])
+  === unlines
+    [ "order 1"
+    , "Ana owes 6.00"
+    , "Ana owes 5.00"
+    , "Ana owes nothing"
+    , "Ana is owed 1.00"
+    , "order 2"
+    , "Ana is owed 1.00"
+    , "Bo owes nothing"
+    , "1 Ana placed 6.00"
+    , "2 Bo draft 0.00"
+    ]
+
+unknownCustomersAreErrors :: Property
+unknownCustomersAreErrors =
+  run (unlines ["pay Cy 1.00", "balance Cy", "limit Cy 1.00", "limit Cy none"])
+  === unlines (replicate 4 "error: no customer Cy")
+
+-- A placed order that would take the customer over their limit is refused, and changes nothing.
+limitStopsAPlace :: Property
+limitStopsAPlace =
+  run (unlines
+    [ "product PEN \"Pen\" 2.00"
+    , "receive PEN 10"
+    , "order Bo"
+    , "add 1 PEN 1"
+    , "limit Bo 0.00"
+    , "place 1"
+    , "balance Bo"
+    , "limit Bo none"
+    , "place 1"
+    , "balance Bo"
+    ])
+  === unlines
+    [ "order 1"
+    , "error: Bo would owe 2.00, over 0.00"
+    , "Bo owes nothing"
+    , "Bo owes 2.00"
+    ]
+
+badAccountCommands :: Property
+badAccountCommands =
+  run (unlines
+    [ "pay Ana 0.00"
+    , "pay Ana"
+    , "balance"
+    , "customers now"
+    , "limit Ana"
+    , "limit Ana -1.00"
+    , "limit Ana \"none\""
+    , "limit Ana none x"
+    , "return 1 A"
+    , "return 1 a 1"
+    , "return 1 A 0"
+    ])
+  === unlines (replicate 11 "error: bad command")
+
+-- What comes back of a sent order is taken from what the customer owes.
+returnsLowerWhatIsOwed :: Property
+returnsLowerWhatIsOwed =
+  run (unlines
+    [ "product A \"Ay\" 1.00"
+    , "receive A 2"
+    , "order Di"
+    , "add 1 A 2"
+    , "place 1"
+    , "ship 1"
+    , "return 1 A 1"
+    , "balance Di"
+    ])
+  === unlines ["order 1", "parcel 1 from MAIN: 2 A", "refund 1.00", "Di owes 1.00"]

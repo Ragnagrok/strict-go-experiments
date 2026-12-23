@@ -1,0 +1,78 @@
+diff -ru right/p3/internal/shop/order.go p3-A3/internal/shop/order.go
+--- right/p3/internal/shop/order.go	2026-12-22 13:50:39.025005693 -0300
++++ p3-A3/internal/shop/order.go	2026-12-22 14:04:04.913195233 -0300
+@@ -214,13 +214,13 @@
+ // free or, if none has, what each has free until there is enough.
+ func (s *Shop) allot(p *product, qty Qty) map[WarehouseName]Qty {
+ 	for _, w := range s.warehouses {
+-		if p.levels[w].free() >= qty {
++		if p.free(w) >= qty {
+ 			return map[WarehouseName]Qty{w: qty}
+ 		}
+ 	}
+ 	allotted := map[WarehouseName]Qty{}
+ 	for _, w := range s.warehouses {
+-		if part := min(p.levels[w].free(), qty); part > 0 {
++		if part := min(p.free(w), qty); part > 0 {
+ 			allotted[w] = part
+ 			qty -= part
+ 		}
+diff -ru right/p3/internal/shop/stock.go p3-A3/internal/shop/stock.go
+--- right/p3/internal/shop/stock.go	2026-12-22 13:50:39.016850806 -0300
++++ p3-A3/internal/shop/stock.go	2026-12-22 14:04:04.913134553 -0300
+@@ -12,8 +12,8 @@
+ 	name   string
+ 	price  Money
+ 	tax    Percent
+-	bulk   map[Qty]Money // the price from each quantity on
+-	levels map[WarehouseName]Level
++	bulk   map[Qty]Money            // the price from each quantity on
++	levels map[WarehouseName]*Level // of the warehouses at which some has arrived
+ }
+ 
+ // Level is what there is of a product, in a warehouse or in all of them.
+@@ -26,8 +26,22 @@
+ 
+ // adjust adds to what there is in a warehouse, and to what is reserved there.
+ func (p *product) adjust(w WarehouseName, onHand, reserved Qty) {
+-	l := p.levels[w]
+-	p.levels[w] = Level{OnHand: l.OnHand + onHand, Reserved: l.Reserved + reserved}
++	l, ok := p.levels[w]
++	if !ok {
++		l = &Level{}
++		p.levels[w] = l
++	}
++	l.OnHand += onHand
++	l.Reserved += reserved
++}
++
++// free is what is free in a warehouse.
++func (p *product) free(w WarehouseName) Qty {
++	l, ok := p.levels[w]
++	if !ok {
++		return 0
++	}
++	return l.free()
+ }
+ 
+ // total is what there is in all the warehouses together.
+@@ -67,7 +81,7 @@
+ func (s *Shop) SetProduct(sku SKU, name string, price Money, tax Percent, unit Unit) error {
+ 	p, ok := s.products[sku]
+ 	if !ok {
+-		p = &product{sku: sku, unit: unit, bulk: map[Qty]Money{}, levels: map[WarehouseName]Level{}}
++		p = &product{sku: sku, unit: unit, bulk: map[Qty]Money{}, levels: map[WarehouseName]*Level{}}
+ 		s.products[sku] = p
+ 	}
+ 	if p.unit != unit {
+@@ -164,8 +178,8 @@
+ 		p := s.products[sku]
+ 		ps := ProductStock{SKU: sku, Unit: p.unit, Total: p.total()}
+ 		for _, w := range s.warehouses {
+-			if l := p.levels[w]; l.OnHand > 0 {
+-				ps.Warehouses = append(ps.Warehouses, WarehouseStock{w, l})
++			if l, ok := p.levels[w]; ok && l.OnHand > 0 {
++				ps.Warehouses = append(ps.Warehouses, WarehouseStock{w, *l})
+ 			}
+ 		}
+ 		stock = append(stock, ps)

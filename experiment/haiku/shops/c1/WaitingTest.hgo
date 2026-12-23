@@ -1,0 +1,188 @@
+-- Orders that wait for stock: what they write, which are placed when stock comes back, and what they owe meanwhile.
+module WaitingTest
+  ( waitsThenIsPlacedByReceive, waitingQueueIsLookedAtInOrder, limitCountsWaitingOrders, cancelAndShipOfWaiting
+  , cancelPlacesWaiting, waitingKeepsItsPrices, waitingOrdersAreListed
+  ) where
+
+import Shop
+import Test.QuickCheck
+
+waitsThenIsPlacedByReceive :: Property
+waitsThenIsPlacedByReceive =
+  run (unlines
+    [ "product PEN \"Blue pen\" 2.00"
+    , "order \"Bo\""
+    , "add 1 PEN 3"
+    , "place 1"
+    , "orders"
+    , "receive PEN 2"
+    , "orders"
+    , "receive PEN 1"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for PEN"
+    , "1 Bo waiting 6.00"
+    , "1 Bo waiting 6.00"
+    , "order 1 placed"
+    , "order 1 Bo: placed"
+    , "  3 x PEN Blue pen 2.00 = 6.00"
+    , "total 6.00"
+    ]
+
+-- After a receive, the orders that wait are looked at from the first that began to wait: one that is not yet enough is
+-- skipped, and the next that is enough is placed.
+waitingQueueIsLookedAtInOrder :: Property
+waitingQueueIsLookedAtInOrder =
+  run (unlines
+    [ "product A \"Ay\" 1.00"
+    , "order \"X\""
+    , "add 1 A 2"
+    , "place 1"
+    , "order \"Y\""
+    , "add 2 A 1"
+    , "place 2"
+    , "receive A 1"
+    , "orders"
+    , "receive A 1"
+    , "receive A 1"
+    , "stock"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for A"
+    , "order 2"
+    , "order 2 waits for A"
+    , "order 2 placed"
+    , "1 X waiting 2.00"
+    , "2 Y placed 1.00"
+    , "order 1 placed"
+    , "A 3 (3 reserved)"
+    ]
+
+-- A placed order that would take the customer over their limit is refused, and that is all that is written: an order
+-- that waits counts in what its customer owes, too.
+limitCountsWaitingOrders :: Property
+limitCountsWaitingOrders =
+  run (unlines
+    [ "product P \"Pen\" 2.00"
+    , "order \"Bo\""
+    , "add 1 P 2"
+    , "limit Bo 3.00"
+    , "place 1"
+    , "orders"
+    , "limit Bo 5.00"
+    , "place 1"
+    , "balance Bo"
+    , "pay Bo 1.00"
+    , "balance Bo"
+    ])
+  === unlines
+    [ "order 1"
+    , "error: Bo would owe 4.00, over 3.00"
+    , "1 Bo draft 4.00"
+    , "order 1 waits for P"
+    , "Bo owes 4.00"
+    , "Bo owes 3.00"
+    ]
+
+-- A waiting order cannot be shipped or changed; it can be shown and cancelled.
+cancelAndShipOfWaiting :: Property
+cancelAndShipOfWaiting =
+  run (unlines
+    [ "product Q \"Q\" 1.00"
+    , "order \"Di\""
+    , "add 1 Q 1"
+    , "place 1"
+    , "ship 1"
+    , "show 1"
+    , "add 1 Q 2"
+    , "cancel 1"
+    , "orders"
+    , "receive Q 5"
+    , "stock"
+    , "ship 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for Q"
+    , "error: order 1 is waiting"
+    , "order 1 Di: waiting"
+    , "  1 x Q Q 1.00 = 1.00"
+    , "total 1.00"
+    , "error: order 1 is waiting"
+    , "1 Di cancelled 1.00"
+    , "Q 5"
+    , "error: order 1 is cancelled"
+    ]
+
+-- A cancel that frees stock places the orders that wait; a cancelled order that waited is not looked at again.
+cancelPlacesWaiting :: Property
+cancelPlacesWaiting =
+  run (unlines
+    [ "product A \"Ay\" 1.00"
+    , "receive A 1"
+    , "order \"Ed\""
+    , "add 1 A 1"
+    , "place 1"
+    , "order \"Fo\""
+    , "add 2 A 1"
+    , "place 2"
+    , "cancel 1"
+    , "stock"
+    , "orders waiting"
+    , "orders"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 2"
+    , "order 2 waits for A"
+    , "order 2 placed"
+    , "A 1 (1 reserved)"
+    , "1 Ed cancelled 1.00"
+    , "2 Fo placed 1.00"
+    ]
+
+-- What a waiting order has is that of the moment it waits, though it is placed later at other prices.
+waitingKeepsItsPrices :: Property
+waitingKeepsItsPrices =
+  run (unlines
+    [ "product P \"Pen\" 2.00"
+    , "order \"Bo\""
+    , "add 1 P 2"
+    , "place 1"
+    , "product P \"Pen\" 3.00"
+    , "receive P 2"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for P"
+    , "order 1 placed"
+    , "order 1 Bo: placed"
+    , "  2 x P Pen 2.00 = 4.00"
+    , "total 4.00"
+    ]
+
+waitingOrdersAreListed :: Property
+waitingOrdersAreListed =
+  run (unlines
+    [ "product P \"Pen\" 2.00"
+    , "order \"Bo\""
+    , "add 1 P 1"
+    , "place 1"
+    , "order \"Cy\""
+    , "add 2 P 1"
+    , "place 2"
+    , "orders waiting"
+    , "orders placed"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for P"
+    , "order 2"
+    , "order 2 waits for P"
+    , "1 Bo waiting 2.00"
+    , "2 Cy waiting 2.00"
+    ]

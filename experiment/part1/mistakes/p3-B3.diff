@@ -1,0 +1,36 @@
+diff -ru right/p3/internal/script/answers.go p3-B3/internal/script/answers.go
+--- right/p3/internal/script/answers.go	2026-12-22 13:50:39.034850868 -0300
++++ p3-B3/internal/script/answers.go	2026-12-22 14:04:04.913309464 -0300
+@@ -81,7 +81,7 @@
+ 	for _, p := range parcels {
+ 		var items []string
+ 		for _, i := range p.Items {
+-			items = append(items, fmt.Sprintf("%s %s", i.Unit.Format(i.Qty), i.SKU))
++			items = append(items, fmt.Sprintf("%s %s", i.Qty, i.SKU))
+ 		}
+ 		lines = append(lines, fmt.Sprintf("parcel %d from %s: %s", p.Number, p.From, strings.Join(items, ", ")))
+ 	}
+diff -ru right/p3/internal/shop/order.go p3-B3/internal/shop/order.go
+--- right/p3/internal/shop/order.go	2026-12-22 13:50:39.025005693 -0300
++++ p3-B3/internal/shop/order.go	2026-12-22 14:04:04.913291314 -0300
+@@ -54,9 +54,8 @@
+ 
+ // ParcelItem is what a parcel has of a product.
+ type ParcelItem struct {
+-	SKU  SKU
+-	Unit Unit
+-	Qty  Qty
++	SKU SKU
++	Qty Qty
+ }
+ 
+ func (o *order) is() error {
+@@ -294,7 +293,7 @@
+ 			l.product.adjust(w, -qty, -qty)
+ 			delete(l.reserved, w)
+ 			l.sent += qty
+-			parcel.Items = append(parcel.Items, ParcelItem{l.product.sku, l.product.unit, qty})
++			parcel.Items = append(parcel.Items, ParcelItem{l.product.sku, qty})
+ 		}
+ 		left = left || len(l.reserved) > 0
+ 	}

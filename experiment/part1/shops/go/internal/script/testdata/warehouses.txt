@@ -1,0 +1,99 @@
+product APPLE "Red apple" 1.00 10%
+product PEN Pen 2.00
+warehouse MAIN
+> error: warehouse MAIN exists
+receive APPLE 6
+receive APPLE 1 SOUTH
+> error: no warehouse SOUTH
+receive NONE 1 SOUTH
+> error: no product NONE
+warehouse SOUTH
+warehouse SOUTH
+> error: warehouse SOUTH exists
+warehouse EAST
+receive APPLE 4 SOUTH
+receive PEN 1
+receive PEN 5 EAST
+move NONE 1 X Y
+> error: no product NONE
+move APPLE 1 X Y
+> error: no warehouse X
+move APPLE 1 MAIN Y
+> error: no warehouse Y
+move APPLE 5 SOUTH MAIN
+> error: not enough APPLE in SOUTH
+stock
+> APPLE 10
+>   MAIN 6
+>   SOUTH 4
+> PEN 6
+>   MAIN 1
+>   EAST 5
+# In parts, as no warehouse has all the apples; the pens, whole in EAST.
+order Ana
+> order 1
+add 1 APPLE 8
+add 1 PEN 2
+code HALF 50%
+use 1 HALF
+place 1
+stock
+> APPLE 10 (8 reserved)
+>   MAIN 6 (6 reserved)
+>   SOUTH 4 (2 reserved)
+> PEN 6 (2 reserved)
+>   MAIN 1
+>   EAST 5 (2 reserved)
+move APPLE 1 MAIN SOUTH
+> error: not enough APPLE in MAIN
+move APPLE 2 SOUTH EAST
+ship 7 X
+> error: no order 7
+ship 1 X
+> error: no warehouse X
+ship 1 SOUTH
+> parcel 1 from SOUTH: 2 APPLE
+ship 1 SOUTH
+> error: order 1 has nothing in SOUTH
+orders sending
+> 1 Ana sending 6.40
+show 1
+> order 1 Ana: sending
+>   8 x APPLE Red apple 1.00 = 8.00
+>   2 x PEN Pen 2.00 = 4.00
+> code HALF -6.00
+> net 6.00
+> tax 10% 0.40
+> total 6.40
+> parcel 1 from SOUTH: 2 APPLE
+# What has not left goes away, and the rest is counted again.
+cancel 1
+show 1
+> order 1 Ana: shipped
+>   2 x APPLE Red apple 1.00 = 2.00
+> code HALF -1.00
+> net 1.00
+> tax 10% 0.10
+> total 1.10
+> parcel 1 from SOUTH: 2 APPLE
+stock
+> APPLE 8
+>   MAIN 6
+>   EAST 2
+> PEN 6
+>   MAIN 1
+>   EAST 5
+# A parcel from each, in the order of the warehouses.
+order Bo
+> order 2
+add 2 PEN 2
+add 2 APPLE 7
+place 2
+ship 2
+> parcel 1 from MAIN: 6 APPLE
+> parcel 2 from EAST: 2 PEN, 1 APPLE
+orders shipped
+> 1 Ana shipped 1.10
+> 2 Bo shipped 11.70
+ship 2 MAIN
+> error: order 2 is shipped

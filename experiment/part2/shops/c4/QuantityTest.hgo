@@ -1,0 +1,24 @@
+module QuantityTest (readsQuantities, refusesOtherForms, writesNoIdleZeros, readsWhatItWrites) where
+
+import Data.Maybe (mapMaybe)
+import Quantity
+import Test.QuickCheck
+
+readsQuantities :: Property
+readsQuantities =
+  map (fmap thousandths . readQuantity) ["3", "2.5", "0.125", "1.50", "0.001", "10.0", "999999.999"]
+    === map Just [3000, 2500, 125, 1500, 1, 10000, 999999999]
+
+refusesOtherForms :: Property
+refusesOtherForms =
+  mapMaybe readQuantity ["", "0", "0.0", "0.000", "00.5", "01", "01.5", ".5", "1.", "1.0000", "1000000", "1000000.5", "-1", "+1", "1,5", "1.2.3", "1e3", "x"] === []
+
+writesNoIdleZeros :: Property
+writesNoIdleZeros =
+  map (showQuantity Kilo) (zero : mapMaybe readQuantity ["1.50", "3.000", "0.125", "10.050", "100"]) === ["0 kg", "1.5 kg", "3 kg", "0.125 kg", "10.05 kg", "100 kg"]
+    .&&. showQuantity Piece (whole 120) === "120"
+
+readsWhatItWrites :: Positive Int -> Positive Int -> Property
+readsWhatItWrites (Positive a) (Positive b) = readQuantity (showQuantity Piece n) === Just n
+  where
+    n = total (whole a : mapMaybe readQuantity ["0." ++ show (1 + b `mod` 999)])

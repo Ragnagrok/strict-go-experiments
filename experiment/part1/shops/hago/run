@@ -1,0 +1,3 @@
+#!/bin/sh
+# Starts the program, which `hago verify -o shop` builds, from any directory.
+exec "$(dirname "$(readlink -f "$0")")/shop" "$@"

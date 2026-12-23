@@ -1,0 +1,59 @@
+-- What a command looks at before it does anything. In a do, the first that does not hold is the error of the command.
+module Commands.Checks
+  ( Outcome
+  , silently
+  , orElse
+  , orFail
+  , findProduct
+  , findOrder
+  , findAccount
+  , findPurchase
+  , checkSupplier
+  , checkWarehouse
+  , fits
+  ) where
+
+import Commands.Problem
+import qualified Data.Map as Map
+import qualified Data.Set as Set
+import Shop.Amounts
+import Shop.Names
+import Shop.Order (Order)
+import Shop.Purchase (Purchase)
+import Shop.State
+
+-- What a command makes of the shop, and what it writes.
+type Outcome = Either Problem (Shop, [String])
+
+silently :: Shop -> Outcome
+silently shop = Right (shop, [])
+
+infix 1 `orElse`, `orFail`
+
+orElse :: Bool -> Problem -> Either Problem ()
+orElse holds problem = if holds then Right () else Left problem
+
+orFail :: Maybe a -> Problem -> Either Problem a
+orFail found problem = maybe (Left problem) Right found
+
+findProduct :: Shop -> Sku -> Either Problem Product
+findProduct shop sku = Map.lookup sku shop.products `orFail` NoProduct sku
+
+findOrder :: Shop -> OrderId -> Either Problem Order
+findOrder shop n = Map.lookup n shop.orders `orFail` NoOrder n
+
+findAccount :: Shop -> Customer -> Either Problem Account
+findAccount shop customer = Map.lookup customer shop.accounts `orFail` NoCustomer customer
+
+findPurchase :: Shop -> PurchaseId -> Either Problem Purchase
+findPurchase shop n = Map.lookup n shop.purchases `orFail` NoPurchase n
+
+checkSupplier :: Shop -> Supplier -> Either Problem ()
+checkSupplier shop supplier = Set.member supplier shop.suppliers `orElse` NoSupplier supplier
+
+checkWarehouse :: Shop -> Warehouse -> Either Problem ()
+checkWarehouse shop warehouse = elem warehouse shop.warehouses `orElse` NoWarehouse warehouse
+
+-- Only what is sold by the kilo has decimals.
+fits :: Sku -> Measure -> Quantity -> Either Problem ()
+fits sku measure quantity = measure == ByKilo || isWhole quantity `orElse` SoldAs sku ByUnit

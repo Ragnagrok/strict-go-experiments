@@ -1,0 +1,37 @@
+diff -ru right/p1/Batch.hgo p1-E3/Batch.hgo
+--- right/p1/Batch.hgo	2026-12-22 13:50:50.041888579 -0300
++++ p1-E3/Batch.hgo	2026-12-22 14:05:19.581593696 -0300
+@@ -2,9 +2,9 @@
+ module Batch (Outcome (..), runFiles, summary) where
+ 
+ import Control.Concurrent
+-import Control.Concurrent.Async
+ import Control.Concurrent.Channel
+ import Control.Exception (bracket_)
++import Data.IORef
+ import Data.List (sortOn)
+ import qualified Data.Map as Map
+ import Data.Map (Map)
+@@ -22,13 +22,19 @@
+ atOnce :: Int
+ atOnce = 4
+ 
+--- Runs the script of each file, and gives the lines to write. The channel has room for those that may run at once.
++-- Runs the script of each file, and gives the lines to write. The channel running has room for those that may
++-- run at once.
+ runFiles :: [String] -> IO [String]
+ runFiles files = do
+   tally <- newMVar Map.empty
+   running <- newChannel atOnce
+-  outcomes <- forConcurrently files (\file -> bracket_ (send running ()) (receive running) (runFile tally file))
+-  summary (zip files outcomes) <$> readMVar tally
++  ended <- newChannel (length files)
++  outcomes <- forM files (\_ -> newIORef (Ran {commands = 0, errors = 0}))
++  forM_ (zip files outcomes) (\(file, outcome) -> forkIO (do
++    bracket_ (send running ()) (receive running) (runFile tally file >>= writeIORef outcome)
++    send ended ()))
++  forM_ (take atOnce files) (\_ -> receive ended)
++  summary <$> (zip files <$> mapM readIORef outcomes) <*> readMVar tally
+ 
+ runFile :: MVar Tally -> String -> IO Outcome
+ runFile tally file = readFile file >>= \case

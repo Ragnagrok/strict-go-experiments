@@ -1,0 +1,73 @@
+-- The money of an order: what each line costs, what a code takes from it, and the tax of each rate.
+-- Everything is in cents, and a half cent is rounded up.
+module Pricing
+  ( Discount (..), Code (..), PricedLine (..), Priced (..)
+  , unitPrice, cost, halfUp, takesOf, priceOrder
+  ) where
+
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Model
+import Money
+
+-- A code's discount: a percent of each line it is for, or an amount taken from those lines in order.
+data Discount = Percent Int | Off Cents
+  deriving (Eq, Show)
+
+-- A code, with the SKUs it is for; Nothing is all of them.
+data Code = Code {codeName :: String, discount :: Discount, forSkus :: Maybe [Sku]}
+  deriving (Eq, Show)
+
+-- A line as it is priced: the name of its product, the unit price its quantity gets, and its tax rate in percent.
+-- `plQty` is in thousandths of a unit, and `plKg` says whether the product is sold by the kilo.
+data PricedLine = PricedLine {plSku :: Sku, plName :: String, plQty :: Int, plUnit :: Cents, plRate :: Int, plKg :: Bool}
+  deriving (Eq, Show)
+
+-- The code's discount taken in all, the net (what is left of the lines), the tax of each rate that a line has
+-- and is not 0%, from the lowest, and the total: the net and the taxes. The tax of a line is the percent of its
+-- net, rounded to the cent; the tax of a rate is the sum of those of its lines.
+-- `lineGross` is what each line of the order costs with its tax and its share of the code: its net and its tax.
+data Priced = Priced {codeTotal :: Cents, net :: Cents, taxes :: [(Int, Cents)], total :: Cents, lineGross :: [(Sku, Cents)]}
+  deriving (Eq, Show)
+
+-- The unit price of a line of this many (in thousandths): that of the largest bulk QTY it reaches, or else the product's price.
+unitPrice :: Cents -> Map Int Cents -> Int -> Cents
+unitPrice price bulks q = maybe price snd (Map.lookupLE q bulks)
+
+-- What a line costs, rounded to the cent, a half up.
+cost :: PricedLine -> Cents
+cost l = halfUp (l.plQty * l.plUnit) 1000
+
+-- n / d, rounded to the nearest whole number, a half up. Both are not negative.
+halfUp :: Int -> Int -> Int
+halfUp n d = (2 * n + d) `div` (2 * d)
+
+appliesTo :: Code -> Sku -> Bool
+appliesTo c s = maybe True (elem s) c.forSkus
+
+-- What a code takes from each line, in the order of the lines.
+takesOf :: Maybe Code -> [PricedLine] -> [Cents]
+takesOf Nothing ls = map (const 0) ls
+takesOf (Just c) ls = case c.discount of
+  Percent p -> [if appliesTo c l.plSku then halfUp (cost l * p) 100 else 0 | l <- ls]
+  Off amount -> offTakes amount c ls
+
+-- An amount goes to the lines it is for, in order: each gives all that it costs, until the amount is used up.
+offTakes :: Cents -> Code -> [PricedLine] -> [Cents]
+offTakes _ _ [] = []
+offTakes left c (l : ls)
+  | appliesTo c l.plSku = let part = min left (cost l) in part : offTakes (left - part) c ls
+  | otherwise = 0 : offTakes left c ls
+
+priceOrder :: Maybe Code -> [PricedLine] -> Priced
+priceOrder mc ls = Priced
+  { codeTotal = taken, net = netSum, taxes = taxList, total = netSum + sum (map snd taxList)
+  , lineGross = [(l.plSku, n + t) | (l, n, t) <- zip3 ls nets lineTax]
+  }
+  where
+    takes = takesOf mc ls
+    taken = sum takes
+    nets = zipWith (\l t -> cost l - t) ls takes
+    netSum = sum nets
+    lineTax = [if l.plRate > 0 then halfUp (n * l.plRate) 100 else 0 | (l, n) <- zip ls nets]
+    taxList = Map.toList (Map.fromListWith (+) [(l.plRate, t) | (l, t) <- zip ls lineTax, l.plRate > 0])

@@ -1,0 +1,278 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/orders.go new/internal/script/orders.go
+--- base/a/internal/script/orders.go	2026-12-22 17:32:17.850273732 -0300
++++ new/internal/script/orders.go	2026-12-22 17:50:15.149393939 -0300
+@@ -33,14 +33,19 @@
+ 	return silent(func(s *shop.Shop) error { return s.UseCode(n, code) })
+ }
+ 
++// readPlace reads one or more orders, placed one after another.
+ func readPlace(a *args) action {
+-	n := a.order()
++	ns := []shop.OrderNumber{a.order()}
++	for a.more() {
++		ns = append(ns, a.order())
++	}
+ 	return func(s *shop.Shop) ([]string, error) {
+-		waitsFor, err := s.Place(n)
+-		if err != nil || waitsFor == "" {
+-			return nil, err
++		waits, err := s.PlaceAll(ns)
++		var lines []string
++		for _, w := range waits {
++			lines = append(lines, fmt.Sprintf("order %d waits for %s", w.Number, w.SKU))
+ 		}
+-		return []string{fmt.Sprintf("order %d waits for %s", n, waitsFor)}, nil
++		return lines, err
+ 	}
+ }
+ 
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/place_test.go new/internal/script/place_test.go
+--- base/a/internal/script/place_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/place_test.go	2026-12-22 17:50:55.780955379 -0300
+@@ -0,0 +1,162 @@
++package script
++
++import (
++	"fmt"
++	"math/rand/v2"
++	"strings"
++	"testing"
++
++	"shop/internal/shop"
++)
++
++// answer runs one line on a runner, and returns what it answers.
++func answer(t *testing.T, r Runner, line string) string {
++	t.Helper()
++	var out strings.Builder
++	err := r.Run(strings.NewReader(line+"\n"), func(a Answer) error {
++		out.WriteString(a.String())
++		return nil
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return out.String()
++}
++
++// runAll runs lines on a runner, without looking at what they answer.
++func runAll(t *testing.T, r Runner, lines []string) {
++	t.Helper()
++	for _, line := range lines {
++		answer(t, r, line)
++	}
++}
++
++func TestPlaceSeveral(t *testing.T) {
++	for _, c := range []struct{ name, input, want string }{
++		{"each one in order",
++			"product PEN Pen 2.00\nreceive PEN 5\norder Ana\nadd 1 PEN 2\norder Bo\nadd 2 PEN 2\nplace 1 2\nstock\n",
++			"order 1\norder 2\nPEN 5 (4 reserved)\n"},
++		{"one that waits does not stop the next",
++			"product PEN Pen 2.00\nreceive PEN 3\norder Ana\nadd 1 PEN 2\norder Bo\nadd 2 PEN 2\norder Cy\nadd 3 PEN 1\nplace 1 2 3\nstock\norders\n",
++			"order 1\norder 2\norder 3\norder 2 waits for PEN\nPEN 3 (3 reserved)\n1 Ana placed 4.00\n2 Bo waiting 4.00\n3 Cy placed 2.00\n"},
++		{"an error places none",
++			"product PEN Pen 2.00\nreceive PEN 5\norder Ana\nadd 1 PEN 2\norder Bo\nadd 2 PEN 1\nplace 1 2 9\nstock\norders\n",
++			"order 1\norder 2\nerror: no order 9\nPEN 5\n1 Ana draft 4.00\n2 Bo draft 2.00\n"},
++		{"an error after one that waits takes the wait back",
++			"product PEN Pen 2.00\nreceive PEN 3\norder Ana\nadd 1 PEN 2\norder Bo\nadd 2 PEN 2\nplace 1 2 9\nreceive PEN 1\nstock\nplace 2\nstock\n",
++			"order 1\norder 2\nerror: no order 9\nPEN 4\nPEN 4 (2 reserved)\n"},
++		{"the same order twice is an error",
++			"product PEN Pen 2.00\nreceive PEN 5\norder Ana\nadd 1 PEN 2\nplace 1 1\nstock\n",
++			"order 1\nerror: order 1 is placed\nPEN 5\n"},
++		{"bad commands",
++			"product PEN Pen 2.00\norder Ana\nplace\nplace 1 x\nplace 1 \"1\"\nplace 1 0\n",
++			"order 1\nerror: bad command\nerror: bad command\nerror: bad command\nerror: bad command\n"},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			var got strings.Builder
++			if err := Print(strings.NewReader(c.input), &got); err != nil {
++				t.Fatal(err)
++			}
++			if got.String() != c.want {
++				t.Errorf("got:\n%s\nwant:\n%s", got.String(), c.want)
++			}
++		})
++	}
++}
++
++// snapshot is what the shop says of itself: a change in any order, stock or
++// customer shows in it.
++func snapshot(t *testing.T, r Runner, orders int) string {
++	t.Helper()
++	text := answer(t, r, "stock") + answer(t, r, "orders") + answer(t, r, "customers") +
++		answer(t, r, "history PEN") + answer(t, r, "history INK")
++	for n := 1; n <= orders; n++ {
++		text += answer(t, r, fmt.Sprintf("show %d", n))
++	}
++	return text
++}
++
++// randomShop has random commands, and says how many orders they made.
++func randomShop(rnd *rand.Rand) (lines []string, orders int) {
++	skus := []string{"PEN", "INK"}
++	names := []string{"Ana", "Bo"}
++	lines = []string{"product PEN Pen 2.00", "product INK Ink 5.00"}
++	for range 3 + rnd.IntN(25) {
++		k := 1 + rnd.IntN(max(orders, 1))
++		switch rnd.IntN(10) {
++		case 0, 1:
++			lines = append(lines, "order "+names[rnd.IntN(len(names))])
++			orders++
++		case 2:
++			lines = append(lines, fmt.Sprintf("add %d %s %d", k, skus[rnd.IntN(len(skus))], 1+rnd.IntN(3)))
++		case 3, 4:
++			lines = append(lines, fmt.Sprintf("receive %s %d", skus[rnd.IntN(len(skus))], rnd.IntN(6)))
++		case 5:
++			lines = append(lines, fmt.Sprintf("limit %s %d.00", names[rnd.IntN(len(names))], rnd.IntN(12)))
++		case 6:
++			lines = append(lines, fmt.Sprintf("place %d", k))
++		case 7:
++			lines = append(lines, fmt.Sprintf("cancel %d", k))
++		case 8:
++			lines = append(lines, fmt.Sprintf("ship %d", k))
++		default:
++			lines = append(lines, fmt.Sprintf("remove %d %s", k, skus[rnd.IntN(len(skus))]))
++		}
++	}
++	return lines, orders
++}
++
++// Several orders placed at once answer what the same orders placed one after
++// another answer, when all of them are placed; and when one is an error, none is
++// placed and the shop stays as it was.
++func TestPlaceSeveralIsOneAfterAnother(t *testing.T) {
++	rnd := rand.New(rand.NewPCG(7, 11))
++	var placed, failed int
++	for range 500 {
++		lines, orders := randomShop(rnd)
++		var ns []string
++		for range 1 + rnd.IntN(4) {
++			ns = append(ns, fmt.Sprint(1+rnd.IntN(orders+1)))
++		}
++		line := "place " + strings.Join(ns, " ")
++
++		together := Runner{Shop: shop.New()}
++		runAll(t, together, lines)
++		before := snapshot(t, together, orders)
++		got := answer(t, together, line)
++
++		apart := Runner{Shop: shop.New()}
++		runAll(t, apart, lines)
++		var want strings.Builder
++		var failure string
++		for _, n := range ns {
++			a := answer(t, apart, "place "+n)
++			if strings.HasPrefix(a, "error: ") {
++				failure = a
++				break
++			}
++			want.WriteString(a)
++		}
++
++		if failure != "" {
++			failed++
++			if got != failure {
++				t.Fatalf("%s after\n%s\ngot %q, want %q", line, strings.Join(lines, "\n"), got, failure)
++			}
++			if after := snapshot(t, together, orders); after != before {
++				t.Fatalf("%s after\n%s\nchanged the shop:\n%s\nto:\n%s", line, strings.Join(lines, "\n"), before, after)
++			}
++			continue
++		}
++		placed++
++		if got != want.String() {
++			t.Fatalf("%s after\n%s\ngot %q, want %q", line, strings.Join(lines, "\n"), got, want.String())
++		}
++		if a, b := snapshot(t, together, orders), snapshot(t, apart, orders); a != b {
++			t.Fatalf("%s after\n%s\nleft the shop:\n%s\nnot as one by one:\n%s", line, strings.Join(lines, "\n"), a, b)
++		}
++	}
++	if placed == 0 || failed == 0 {
++		t.Fatalf("the random scripts did not try both ways: %d placed, %d failed", placed, failed)
++	}
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/place.go new/internal/shop/place.go
+--- base/a/internal/shop/place.go	2026-12-22 17:30:24.361910975 -0300
++++ new/internal/shop/place.go	2026-12-22 17:51:01.079478507 -0300
+@@ -2,32 +2,71 @@
+ 
+ import "fmt"
+ 
+-// Place reserves what a draft has. If there is not enough, the order waits, and
+-// Place returns the first product that it waits for; else it returns "".
+-func (s *Shop) Place(n OrderNumber) (waitsFor SKU, err error) {
++// Waits is an order that waits for a product: the first of its lines that there
++// is not enough of.
++type Waits struct {
++	Number OrderNumber
++	SKU    SKU
++}
++
++// PlaceAll places the orders one after another, each as Place places one alone,
++// and returns those that wait, in the order given. If one of them fails, none
++// is placed: the shop is as it was, and the error is that of the first that
++// fails.
++func (s *Shop) PlaceAll(ns []OrderNumber) ([]Waits, error) {
++	var waits []Waits
++	var undos []func()
++	for _, n := range ns {
++		sku, undo, err := s.place(n)
++		if err != nil {
++			for i := len(undos) - 1; i >= 0; i-- {
++				undos[i]()
++			}
++			return nil, err
++		}
++		undos = append(undos, undo)
++		if sku != "" {
++			waits = append(waits, Waits{Number: n, SKU: sku})
++		}
++	}
++	return waits, nil
++}
++
++// place does what placing an order does, and returns the first product that the
++// order waits for, or "" if it does not wait, and how to take back what it did.
++func (s *Shop) place(n OrderNumber) (SKU, func(), error) {
+ 	o, err := s.order(n)
+ 	if err != nil {
+-		return "", err
++		return "", nil, err
+ 	}
+ 	if o.state != Draft {
+-		return "", o.is()
++		return "", nil, o.is()
+ 	}
+ 	if len(o.lines) == 0 {
+-		return "", fmt.Errorf("order %d is empty", n)
++		return "", nil, fmt.Errorf("order %d is empty", n)
+ 	}
+ 	today := s.termsToday(o)
+ 	if err := o.customer.checkLimit(today.bill(o.lines).Total); err != nil {
+-		return "", err
++		return "", nil, err
+ 	}
+ 
++	waiting := s.waiting
+ 	o.fixed = &today
+ 	if l := o.lacking(); l != nil {
+ 		o.state = Waiting
+ 		s.waiting = append(s.waiting, o)
+-		return l.product.sku, nil
++		return l.product.sku, func() {
++			s.waiting = waiting
++			o.state = Draft
++			o.fixed = nil
++		}, nil
+ 	}
+ 	s.reserve(o)
+-	return "", nil
++	return "", func() {
++		o.release()
++		o.state = Draft
++		o.fixed = nil
++	}, nil
+ }
+ 
+ // lacking is the first line of which there is not enough free, or nil.

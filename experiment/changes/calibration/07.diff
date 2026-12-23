@@ -1,0 +1,330 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/command.go new/internal/script/command.go
+--- base/a/internal/script/command.go	2026-12-22 17:33:02.051395293 -0300
++++ new/internal/script/command.go	2026-12-22 17:50:38.867653348 -0300
+@@ -8,7 +8,9 @@
+ 
+ // Command is a line whose form is right.
+ type Command struct {
+-	Changes bool // if not, it only asks
++	Changes bool   // if not, it only asks
++	verb    string // the word that starts the line
++	about   string // its first argument, if it has one: a customer, or an order
+ 	run     action
+ }
+ 
+@@ -127,7 +129,11 @@
+ 	if a.bad || a.more() {
+ 		return Command{}, errBadCommand
+ 	}
+-	return Command{Changes: changes, run: run}, nil
++	c := Command{Changes: changes, verb: name, run: run}
++	if len(words) > 1 {
++		c.about = words[1].text
++	}
++	return c, nil
+ }
+ 
+ // ParseShow is the command that shows an order, and the number of that order.
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/scope.go new/internal/script/scope.go
+--- base/a/internal/script/scope.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/scope.go	2026-12-22 17:50:45.457879122 -0300
+@@ -0,0 +1,18 @@
++package script
++
++import "shop/internal/shop"
++
++// mayRun tells whether a script of the page of a customer may run a command.
++// Those of the page are order and balance of that customer, and show, add,
++// remove, use, place and cancel of an order of theirs. An order that there is
++// not may, so that the command answers that there is not.
++func (c Command) mayRun(customer string, s *shop.Shop) bool {
++	switch c.verb {
++	case "order", "balance":
++		return c.about == customer
++	case "show", "add", "remove", "use", "place", "cancel":
++		owner, err := s.CustomerOf(shop.OrderNumber(number(c.about)))
++		return err != nil || owner == customer
++	}
++	return false
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/scope_test.go new/internal/script/scope_test.go
+--- base/a/internal/script/scope_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/scope_test.go	2026-12-22 17:50:52.861903600 -0300
+@@ -0,0 +1,65 @@
++package script
++
++import (
++	"strings"
++	"testing"
++
++	"shop/internal/shop"
++)
++
++// A script of a customer's page answers "not allowed" for each line that is of
++// the right form but is not one of those of the page, before any other error.
++// Its orders that there are not answer as always.
++func TestCustomerLines(t *testing.T) {
++	for _, c := range []struct{ name, line, want string }{
++		{"order of the customer", "order Ana", "order 3\n"},
++		{"order of another", "order Bo", "error: not allowed\n"},
++		{"balance of the customer", "balance Ana", "Ana owes nothing\n"},
++		{"balance of another", "balance Bo", "error: not allowed\n"},
++		{"own order", "show 1", "order 1 Ana: draft\ntotal 0.00\n"},
++		{"order of another", "show 2", "error: not allowed\n"},
++		{"order that is not", "show 9", "error: no order 9\n"},
++		{"not of the page", "ship 9 MAIN", "error: not allowed\n"},
++		{"asks of the shop", "stock", "error: not allowed\n"},
++		{"bad form", "add 1 PEN 0", "error: bad command\n"},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			s := shop.New()
++			const setup = "product PEN Pen 2.00\nreceive PEN 5\norder Ana\norder Bo\n"
++			if err := (Runner{Shop: s}).Run(strings.NewReader(setup), func(Answer) error { return nil }); err != nil {
++				t.Fatal(err)
++			}
++			var got strings.Builder
++			page := Runner{Shop: s, Customer: "Ana"}
++			if err := page.Run(strings.NewReader(c.line+"\n"), func(a Answer) error {
++				got.WriteString(a.String())
++				return nil
++			}); err != nil {
++				t.Fatal(err)
++			}
++			if got.String() != c.want {
++				t.Errorf("got:\n%s\nwant:\n%s", got.String(), c.want)
++			}
++		})
++	}
++}
++
++// What is not allowed is not saved: it would run again when the journal is read.
++func TestCustomerNotSaved(t *testing.T) {
++	s := shop.New()
++	var saved []string
++	save := func(line string) error {
++		saved = append(saved, line)
++		return nil
++	}
++	if err := (Runner{Shop: s, Save: save}).Run(strings.NewReader("order Ana\norder Bo\n"), func(Answer) error { return nil }); err != nil {
++		t.Fatal(err)
++	}
++	page := Runner{Shop: s, Save: save, Customer: "Ana"}
++	if err := page.Run(strings.NewReader("pay Ana 1.00\nship 1 MAIN\nadd 2 PEN 1\norder Ana\n"), func(Answer) error { return nil }); err != nil {
++		t.Fatal(err)
++	}
++	if want := []string{"order Ana", "order Bo", "order Ana"}; strings.Join(saved, "|") != strings.Join(want, "|") {
++		t.Errorf("saved %q, want %q", saved, want)
++	}
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/script.go new/internal/script/script.go
+--- base/a/internal/script/script.go	2026-12-22 17:32:17.846273719 -0300
++++ new/internal/script/script.go	2026-12-22 17:50:38.867700397 -0300
+@@ -20,9 +20,15 @@
+ 	// Save, if there is one, is given each line that changes something, before
+ 	// it runs. If it fails, the line does not run.
+ 	Save func(line string) error
++	// Customer, if it is not "", is whose page the script is: its lines may only
++	// be those that mayRun allows for them, and the others answer "not allowed".
++	Customer string
+ }
+ 
+-var errNotSaved = errors.New("not saved")
++var (
++	errNotSaved   = errors.New("not saved")
++	errNotAllowed = errors.New("not allowed")
++)
+ 
+ // Run runs the commands of a script, in order, and calls handle with the answer
+ // of each. It stops at the first error of handle, or of reading.
+@@ -54,6 +60,9 @@
+ 	if err != nil {
+ 		return Answer{Err: err}
+ 	}
++	if r.Customer != "" && !c.mayRun(r.Customer, r.Shop) {
++		return Answer{Err: errNotAllowed}
++	}
+ 	if c.Changes && r.Save != nil {
+ 		if err := r.Save(line); err != nil {
+ 			return Answer{Err: errNotSaved}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/server/customer_test.go new/internal/server/customer_test.go
+--- base/a/internal/server/customer_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/server/customer_test.go	2026-12-22 17:50:59.594585304 -0300
+@@ -0,0 +1,104 @@
++package server
++
++import (
++	"net/http"
++	"net/url"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++// runAs posts a script to the page of a customer.
++func (c client) runAs(customer, script, want string) {
++	c.t.Helper()
++	r, err := http.Post(c.url+"/run/"+url.PathEscape(customer), "text/plain", strings.NewReader(script))
++	c.check("run as "+customer+": "+script, r, err, http.StatusOK, want)
++}
++
++func TestCustomerPage(t *testing.T) {
++	c := start(t, New())
++	c.run("product PEN Pen 2.00\nreceive PEN 5\norder Ana\norder Bo\nadd 1 PEN 2\nadd 2 PEN 1\n", "order 1\norder 2\n")
++	c.runAs("Ana", strings.Join([]string{
++		"show 1",
++		"show 2",
++		"show 9",
++		"add 2 PEN 1",
++		"add 1 PEN 1",
++		"remove 2 PEN",
++		"place 2",
++		"pay Ana 1.00",
++		"stock",
++		"ship 9 MAIN",
++		"bad",
++		"order Bo",
++		"order Ana",
++		"balance Ana",
++		"balance Bo",
++		"use 1 NONE",
++		"place 1",
++		"show 1",
++		"",
++	}, "\n"), strings.Join([]string{
++		"order 1 Ana: draft",
++		"  2 x PEN Pen 2.00 = 4.00",
++		"total 4.00",
++		"error: not allowed",
++		"error: no order 9",
++		"error: not allowed",
++		"error: not allowed",
++		"error: not allowed",
++		"error: not allowed",
++		"error: not allowed",
++		"error: not allowed",
++		"error: bad command",
++		"error: not allowed",
++		"order 3",
++		"Ana owes nothing",
++		"error: not allowed",
++		"error: no code NONE",
++		"order 1 Ana: placed",
++		"  3 x PEN Pen 2.00 = 6.00",
++		"total 6.00",
++		"",
++	}, "\n"))
++	c.get("/order/2", http.StatusOK, "order 2 Bo: draft\n  1 x PEN Pen 2.00 = 2.00\ntotal 2.00\n")
++	c.get("/stock", http.StatusOK, "PEN 5 (3 reserved)\n")
++	c.get("/stats", http.StatusOK, "requests 2\ncommands 24\nerrors 12\n9 not allowed\n1 bad command\n1 no code NONE\n1 no order 9\n")
++}
++
++func TestCustomerJournal(t *testing.T) {
++	file := filepath.Join(t.TempDir(), "journal")
++	s, err := Restore(file)
++	if err != nil {
++		t.Fatal(err)
++	}
++	c := start(t, s)
++	c.run("product PEN Pen 2.00\nreceive PEN 5\norder Bo\n", "order 1\n")
++	c.runAs("Ana", "order Ana\npay Ana 1.00\nadd 2 PEN 1\nadd 1 PEN 1\nship 1 MAIN\n",
++		"order 2\nerror: not allowed\nerror: not allowed\nerror: not allowed\n")
++
++	saved, err := os.ReadFile(file)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if want := "product PEN Pen 2.00\nreceive PEN 5\norder Bo\norder Ana\nadd 2 PEN 1\n"; string(saved) != want {
++		t.Errorf("journal:\n%s\nwant:\n%s", saved, want)
++	}
++	again, err := Restore(file)
++	if err != nil {
++		t.Fatal(err)
++	}
++	c = start(t, again)
++	c.get("/order/2", http.StatusOK, "order 2 Ana: draft\n  1 x PEN Pen 2.00 = 2.00\ntotal 2.00\n")
++	c.get("/order/1", http.StatusOK, "order 1 Bo: draft\ntotal 0.00\n")
++}
++
++func TestCustomerRoutes(t *testing.T) {
++	c := start(t, New())
++	c.get("/run/Ana", http.StatusNotFound, "not found\n")
++	c.get("/run", http.StatusNotFound, "not found\n")
++	c.runAs("Ana", "", "")
++	r, err := http.Post(c.url+"/run/Ana/more", "text/plain", strings.NewReader(""))
++	c.check("run with more path", r, err, http.StatusNotFound, "not found\n")
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/server/routes.go new/internal/server/routes.go
+--- base/a/internal/server/routes.go	2026-12-22 17:33:02.051424229 -0300
++++ new/internal/server/routes.go	2026-12-22 17:50:38.867761042 -0300
+@@ -16,7 +16,10 @@
+ 	switch {
+ 	case !ok:
+ 	case r.Method == http.MethodPost && len(path) == 1 && path[0] == "run":
+-		s.serveRun(w, r)
++		s.serveRun(w, r, "")
++		return
++	case r.Method == http.MethodPost && len(path) == 2 && path[0] == "run":
++		s.serveRun(w, r, path[1])
+ 		return
+ 	case r.Method == http.MethodGet:
+ 		s.serveGet(w, r, path)
+@@ -26,14 +29,14 @@
+ }
+ 
+ // serveRun has the whole script before it runs any of it, however long the
+-// client takes to send it.
+-func (s *Server) serveRun(w http.ResponseWriter, r *http.Request) {
++// client takes to send it. A customer, if it is not "", is whose page it is.
++func (s *Server) serveRun(w http.ResponseWriter, r *http.Request, customer string) {
+ 	text, err := io.ReadAll(r.Body)
+ 	if err != nil {
+ 		write(w, http.StatusBadRequest, "cannot read the script\n")
+ 		return
+ 	}
+-	answer, err := s.run(text)
++	answer, err := s.run(text, customer)
+ 	if err != nil {
+ 		write(w, http.StatusInternalServerError, err.Error()+"\n")
+ 		return
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/server/server.go new/internal/server/server.go
+--- base/a/internal/server/server.go	2026-12-22 17:33:02.051442843 -0300
++++ new/internal/server/server.go	2026-12-22 17:50:38.867720667 -0300
+@@ -71,12 +71,14 @@
+ }
+ 
+ // run runs a script, with nothing of others in between, and returns what it
+-// writes.
+-func (s *Server) run(text []byte) (string, error) {
++// writes. If customer is not "", the script is of that customer's page.
++func (s *Server) run(text []byte, customer string) (string, error) {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+ 	var out strings.Builder
+-	err := s.runner.Run(bytes.NewReader(text), func(a script.Answer) error {
++	runner := s.runner
++	runner.Customer = customer
++	err := runner.Run(bytes.NewReader(text), func(a script.Answer) error {
+ 		s.ran.Add(a.Err)
+ 		out.WriteString(a.String())
+ 		return nil
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/order.go new/internal/shop/order.go
+--- base/a/internal/shop/order.go	2026-12-22 17:32:17.858273757 -0300
++++ new/internal/shop/order.go	2026-12-22 17:50:38.867606560 -0300
+@@ -196,6 +196,16 @@
+ 	return OrderSummary{Number: o.number, Customer: o.customer.name, State: o.state, Total: b.Total}
+ }
+ 
++// CustomerOf is the name of the customer of an order, which is an error if
++// there is no such order.
++func (s *Shop) CustomerOf(n OrderNumber) (string, error) {
++	o, err := s.order(n)
++	if err != nil {
++		return "", err
++	}
++	return o.customer.name, nil
++}
++
+ // IsWaiting tells if there is such an order and it waits.
+ func (s *Shop) IsWaiting(n OrderNumber) bool {
+ 	o, err := s.order(n)

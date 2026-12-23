@@ -1,0 +1,93 @@
+module CommandTest (blankLines, badLines, readsNames, readsNumbers, readsQuantities, readsProducts, readsDiscounts, readsWarehouses, readsAccounts, moneyRoundTrips) where
+
+import Bill
+import Command
+import Data.Maybe (isJust)
+import Money
+import Order
+import Quantity
+import Test.QuickCheck
+
+blankLines :: Property
+blankLines = map readInput ["", "   ", "# x", "  #\"", "#"] === replicate 5 Blank
+
+badLines :: Property
+badLines = conjoin [counterexample l (readInput l === Bad) | l <- bad]
+  where
+    bad =
+      [ "Stock", "stock 1", "\"stock\"", "order", "order Ana Paz", "order \"\"", "order \"Ana", "order Ana\"", "order A\"n\"a"
+      , "order \"Ana\"Paz", "order \"Ana\"\"Paz\"", "receive apple 1", "receive \"APPLE\" 1", "receive 1A 1", "receive -A 1"
+      , "receive A_B 1", "receive A 0", "receive A 01", "receive A 1000000", "receive A -1", "receive A +1", "receive A 1.0000"
+      , "receive A 0.0", "receive A .5", "receive A 1.", "receive A 1kg", "receive A 1 kg", "ship 1.0", "add 1.0 A 1"
+      , "receive A", "receive A 1 2", "receive A 1 B C", "receive A 1 \"B\"", "warehouse", "warehouse w", "warehouse \"W\"", "warehouse W V"
+      , "move A 1 B", "move A 0 B C", "move A 1 B c", "move A 1 B C D", "ship", "ship 1 w", "ship 1 \"W\"", "ship 1 W V", "ship W", "product A a 0.00", "product A a 1", "product A a 1.5", "product A a 1.505"
+      , "product A a 01.50", "product A a 00.50", "product A a .50", "product A a 12345678.00", "product A a 1.50.00"
+      , "product A a \"1.50\"", "product A a -1.50", "show 0", "show x", "show \"1\"", "orders open", "orders Placed"
+      , "orders \"placed\"", "orders placed 1", "place", "add 1 A", "remove 1", "stock\t"
+      , "product A a 1.00 10", "product A a 1.00 101%", "product A a 1.00 01%", "product A a 1.00 00%", "product A a 1.00 %"
+      , "product A a 1.00 1.5%", "product A a 1.00 -1%", "product A a 1.00 \"1%\"", "product A a 1.00 1% 1%", "product A a 1.00 KG", "product A a 1.00 \"kg\"", "product A a 1.00 kg 1%", "product A a 1.00 1% kg kg", "product A a kg", "product A a 1.00 1% unit", "product A a 1.00 1%%"
+      , "bulk A 1", "bulk A 0 1.00", "bulk A 1 0.00", "bulk A 1 1.00 1", "bulk a 1 1.00", "code C", "code c 1%", "code C 0%"
+      , "code C 0.00", "code C 101%", "code C 5", "code C 1% a", "code C 1% \"A\"", "code \"C\" 1%", "use 1", "use 1 c", "use 0 C"
+      , "use 1 C D", "use 1 \"none\"", "use none"
+      , "return 1 A", "return 1 A 0", "return 0 A 1", "return 1 a 1", "return 1 A 1 w", "return 1 A 1 \"W\"", "return 1 A 1 W V"
+      , "pay Ana", "pay Ana 0.00", "pay Ana 1", "pay Ana \"1.00\"", "pay Ana Paz 1.00", "balance", "balance Ana Paz", "customers Ana"
+      , "limit Ana", "limit Ana 1", "limit Ana None", "limit Ana \"none\"", "limit none", "limit Ana 1.00 none"
+      ]
+
+readsNames :: Property
+readsNames =
+  map readInput ["order Ana", "  order   \"Ana  Paz\"  ", "order \" \"", "order #1", "order ñandú"]
+    === map (Good . NewOrder) ["Ana", "Ana  Paz", " ", "#1", "ñandú"]
+
+readsNumbers :: Property
+readsNumbers =
+  map readInput ["add 999999 T-SHIRT2 10", "receive A- 1", "orders shipped", "orders"]
+    === map Good [Add 999999 "T-SHIRT2" 10, Receive "A-" 1 Nothing, Orders (Just Shipped), Orders Nothing]
+
+readsQuantities :: Property
+readsQuantities =
+  map readInput ["receive A 2.50", "move A 0.125 W V", "bulk A 1.5 1.00", "add 1 A 3.0", "return 1 A 0.5"]
+    === [ with "2.5" (\q -> Receive "A" q Nothing), with "0.125" (\q -> Move "A" q "W" "V"), maybe Bad (\p -> with "1.5" (\q -> Bulk "A" q p)) (readMoney "1.00")
+        , Good (Add 1 "A" 3), with "0.5" (\q -> Return 1 "A" q Nothing)
+        ]
+  where
+    with s f = maybe Bad (Good . f) (readQuantity s)
+
+readsProducts :: Property
+readsProducts =
+  map readInput ["product A kg 1.00", "product A a 1.00 5%", "product A a 1.00 kg", "product A a 1.00 5% kg"]
+    === [product "kg" "0%" Unit, product "a" "5%" Unit, product "a" "0%" Kilo, product "a" "5%" Kilo]
+  where
+    product name rate measure = maybe Bad (Good . Product "A") (Terms name <$> readMoney "1.00" <*> readPercent rate <*> Just measure)
+
+readsDiscounts :: Property
+readsDiscounts =
+  conjoin
+    [ property (isJust ten && isJust half)
+    , map readInput ["code C-1 10%", "code C 0.50 B A", "use 1 C", "use 1 none"]
+        === [ maybe Bad (\p -> Good (NewCode "C-1" (Code {discount = PercentOff p, skus = []}))) ten
+            , maybe Bad (\m -> Good (NewCode "C" (Code {discount = AmountOff m, skus = ["B", "A"]}))) half
+            , Good (Use 1 (Just "C"))
+            , Good (Use 1 Nothing)
+            ]
+    ]
+  where
+    ten = readPercent "10%"
+    half = readMoney "0.50"
+
+readsWarehouses :: Property
+readsWarehouses =
+  map readInput ["warehouse W-1", "receive A 1 W", "move A 2 W V", "ship 1", "ship 1 W", "orders sending", "orders waiting"]
+    === map Good [NewWarehouse "W-1", Receive "A" 1 (Just "W"), Move "A" 2 "W" "V", Ship 1 Nothing, Ship 1 (Just "W"), Orders (Just Sending), Orders (Just Waiting)]
+
+readsAccounts :: Property
+readsAccounts =
+  map readInput ["return 1 A 2", "return 1 A 2 W", "pay \"Ana Paz\" 1.00", "balance Ana", "customers", "limit none none", "limit \"Ana Paz\" 0.00"]
+    === [ Good (Return 1 "A" 2 Nothing), Good (Return 1 "A" 2 (Just "W")), maybe Bad (Good . Pay "Ana Paz") (readMoney "1.00"), Good (Balance "Ana")
+        , Good Customers, Good (Limit "none" Nothing), Good (Limit "Ana Paz" (Just zero))
+        ]
+
+moneyRoundTrips :: Property
+moneyRoundTrips = map (fmap showMoney . readMoney) amounts === map Just amounts
+  where
+    amounts = ["0.00", "0.05", "0.50", "1.50", "10.05", "1200.00", "9999999.99"]

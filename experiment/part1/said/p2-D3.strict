@@ -1,0 +1,1 @@
+internal/shop/bill.go:131:2: [mutation] slices.SortFunc changes what lines shares with whoever calls: copy it first into another variable, with slices.Clone or maps.Clone, or take a pointer

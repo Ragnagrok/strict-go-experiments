@@ -1,0 +1,12 @@
+diff -ru right/p3/internal/shop/order.go p3-B4/internal/shop/order.go
+--- right/p3/internal/shop/order.go	2026-12-22 13:50:39.025005693 -0300
++++ p3-B4/internal/shop/order.go	2026-12-22 14:04:04.913341749 -0300
+@@ -283,7 +283,7 @@
+ 	return parcel, nil
+ }
+ 
+-func (o *order) canShip() bool { return o.state == Placed || o.state == Sending }
++func (o *order) canShip() bool { return o.state == Placed }
+ 
+ // send makes a parcel of what is reserved in a warehouse, if anything is.
+ func (o *order) send(w WarehouseName) (Parcel, bool) {

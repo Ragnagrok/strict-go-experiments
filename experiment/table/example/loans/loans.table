@@ -1,0 +1,23 @@
+on *Library
+
+form N      int    /[1-9][0-9]{0,5}/  number
+form TITLE  string text
+form PERSON string text
+states State = free lent
+
+command book N TITLE
+  need s.books[n] == nil     : book {n} exists
+  do   s.books[n] = &book{title: title, state: Free, lentTo: ""}
+
+command lend N PERSON
+  let  b = s.books[n]        : no book {n}
+  need b.state in free       : book {n} is {b.state}
+  do   b.state, b.lentTo = Lent, person
+
+command return N
+  let  b = s.books[n]        : no book {n}
+  need b.state in lent       : book {n} is not lent
+  do   b.state, b.lentTo = Free, ""
+
+command list [STATE]
+  answer s.list(state)

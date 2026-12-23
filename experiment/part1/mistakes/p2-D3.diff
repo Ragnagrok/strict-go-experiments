@@ -1,0 +1,118 @@
+diff -ru right/p2/internal/shop/bill.go p2-D3/internal/shop/bill.go
+--- right/p2/internal/shop/bill.go	2026-12-22 13:50:54.609904230 -0300
++++ p2-D3/internal/shop/bill.go	2026-12-22 14:04:25.402699277 -0300
+@@ -1,7 +1,7 @@
+ package shop
+ 
+ import (
+-	"maps"
++	"cmp"
+ 	"slices"
+ 
+ 	"shop/internal/amount"
+@@ -103,12 +103,19 @@
+ 	return total
+ }
+ 
+-// charge counts what the items cost with the discount of a code.
+-func charge(items []Item, code Code) Bill {
++// line is one of an order, a draft or not.
++type line interface {
++	// priced is its item, at the price that it has in the order.
++	priced() Item
++}
++
++// charge counts what the lines of an order cost with the discount of a code.
++func charge[L line](lines []L, code Code) Bill {
+ 	bill := Bill{Lines: nil, Code: code.Name, Discount: 0, Net: 0, Taxes: nil}
+-	taxes := map[amount.Percent]amount.Money{}
++	taxes := map[SKU]amount.Money{}
+ 	discount := code.Discount
+-	for _, item := range items {
++	for _, l := range lines {
++		item := l.priced()
+ 		cost := item.Price.Times(item.Quantity)
+ 		var taken amount.Money
+ 		if code.isFor(item.SKU) {
+@@ -119,12 +126,19 @@
+ 		bill.Lines = append(bill.Lines, BillLine{Item: item, Cost: cost, Net: net, Tax: tax})
+ 		bill.Discount += taken
+ 		bill.Net += net
+-		if item.Tax != 0 {
+-			taxes[item.Tax] += tax
+-		}
++		taxes[item.SKU] = tax
+ 	}
+-	for _, rate := range slices.Sorted(maps.Keys(taxes)) {
+-		bill.Taxes = append(bill.Taxes, TaxLine{Rate: rate, Tax: taxes[rate]})
++	slices.SortFunc(lines, func(a, b L) int { return cmp.Compare(a.priced().Tax, b.priced().Tax) })
++	for _, l := range lines {
++		item := l.priced()
++		if item.Tax == 0 {
++			continue
++		}
++		if last := len(bill.Taxes) - 1; last >= 0 && bill.Taxes[last].Rate == item.Tax {
++			bill.Taxes[last].Tax += taxes[item.SKU]
++			continue
++		}
++		bill.Taxes = append(bill.Taxes, TaxLine{Rate: item.Tax, Tax: taxes[item.SKU]})
+ 	}
+ 	return bill
+ }
+diff -ru right/p2/internal/shop/order.go p2-D3/internal/shop/order.go
+--- right/p2/internal/shop/order.go	2026-12-22 13:51:04.675173786 -0300
++++ p2-D3/internal/shop/order.go	2026-12-22 14:04:25.402629629 -0300
+@@ -78,6 +78,8 @@
+ 	quantity amount.Quantity
+ }
+ 
++func (l draftLine) priced() Item { return l.product.item(l.quantity) }
++
+ func (d *draft) state() State { return Draft }
+ 
+ func (d *draft) due() amount.Money { return 0 }
+@@ -108,7 +110,7 @@
+ func (d *draft) items() []Item {
+ 	items := make([]Item, 0, len(d.lines))
+ 	for _, l := range d.lines {
+-		items = append(items, l.product.item(l.quantity))
++		items = append(items, l.priced())
+ 	}
+ 	return items
+ }
+@@ -128,6 +130,8 @@
+ 	refunded amount.Money
+ }
+ 
++func (l *agreedLine) priced() Item { return l.item }
++
+ // Parcel is what an order sent from a warehouse at once.
+ type Parcel struct {
+ 	Number   int // in its order
+@@ -163,13 +167,7 @@
+ 	return due
+ }
+ 
+-func (a *agreement) bill() Bill {
+-	items := make([]Item, 0, len(a.lines))
+-	for _, l := range a.lines {
+-		items = append(items, l.item)
+-	}
+-	return charge(items, a.code)
+-}
++func (a *agreement) bill() Bill { return charge(a.lines, a.code) }
+ 
+ func (a *agreement) hasReturns() bool {
+ 	return slices.ContainsFunc(a.lines, func(l *agreedLine) bool { return l.returned > 0 })
+diff -ru right/p2/internal/shop/ordering.go p2-D3/internal/shop/ordering.go
+--- right/p2/internal/shop/ordering.go	2026-12-22 13:53:32.530406657 -0300
++++ p2-D3/internal/shop/ordering.go	2026-12-22 14:04:25.402669727 -0300
+@@ -348,7 +348,7 @@
+ 	}
+ 	switch stage := o.stage.(type) {
+ 	case *draft:
+-		v.Bill = charge(stage.items(), s.code(stage.code))
++		v.Bill = charge(stage.lines, s.code(stage.code))
+ 	case *agreement:
+ 		v.Bill = stage.bill()
+ 		v.Parcels = slices.Clone(stage.parcels)

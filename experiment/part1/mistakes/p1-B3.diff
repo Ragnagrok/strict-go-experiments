@@ -1,0 +1,36 @@
+diff -ru right/p1/Order.hgo p1-B3/Order.hgo
+--- right/p1/Order.hgo	2026-12-22 13:50:50.023888517 -0300
++++ p1-B3/Order.hgo	2026-12-22 14:05:19.581163828 -0300
+@@ -45,7 +45,7 @@
+   }
+   deriving (Eq, Show)
+ 
+-data Load = Load {sku :: Sku, measure :: Measure, quantity :: Quantity}
++data Load = Load {sku :: Sku, quantity :: Quantity}
+   deriving (Eq, Show)
+ 
+ data Parcel = Parcel {warehouse :: Warehouse, loads :: [Load]}
+diff -ru right/p1/Perform.hgo p1-B3/Perform.hgo
+--- right/p1/Perform.hgo	2026-12-22 13:50:57.371265806 -0300
++++ p1-B3/Perform.hgo	2026-12-22 14:05:19.581191463 -0300
+@@ -204,7 +204,7 @@
+   where
+     loadsFor item = case Map.lookup item.sku shop.products >>= Stock.allocate shop.warehouses item.quantity . (.shelves) of
+       Nothing -> Left item.sku
+-      Just found -> Right [(w, Load {sku = item.sku, measure = item.measure, quantity}) | (w, quantity) <- found]
++      Just found -> Right [(w, Load {sku = item.sku, quantity}) | (w, quantity) <- found]
+ 
+ -- Places those that wait and for which there is now enough, from the first, and says which.
+ placeQueued :: Shop -> (Shop, [String])
+diff -ru right/p1/Report.hgo p1-B3/Report.hgo
+--- right/p1/Report.hgo	2026-12-22 13:50:50.033888552 -0300
++++ p1-B3/Report.hgo	2026-12-22 14:05:19.581149181 -0300
+@@ -55,7 +55,7 @@
+ parcelLine n parcel =
+   "parcel " ++ show n ++ " from " ++ parcel.warehouse.text ++ ": " ++ S.intercalate ", " (map load parcel.loads)
+   where
+-    load l = writeQuantity l.measure l.quantity ++ " " ++ l.sku.text
++    load l = writeQuantity ByUnit l.quantity ++ " " ++ l.sku.text
+ 
+ returnLines :: Bill -> Dispatch -> [String]
+ returnLines bill dispatch =

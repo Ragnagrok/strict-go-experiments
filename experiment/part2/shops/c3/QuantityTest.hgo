@@ -1,0 +1,32 @@
+module QuantityTest (readsAndWrites, readsOnlyItsForm, onlyKilosAreCut, costsRoundHalfUp, wholeOnesCostTheSame) where
+
+import Data.Maybe (mapMaybe)
+import Money
+import Quantity
+import Test.QuickCheck
+
+readsAndWrites :: Property
+readsAndWrites =
+  [showQuantity Kilo <$> readQuantity s | s <- ["2.5", "0.125", "3", "1.50", "10.000", "0.001", "0.05", "999999.999", "100"]]
+    === map Just ["2.5 kg", "0.125 kg", "3 kg", "1.5 kg", "10 kg", "0.001 kg", "0.05 kg", "999999.999 kg", "100 kg"]
+
+readsOnlyItsForm :: Property
+readsOnlyItsForm =
+  mapMaybe readQuantity ["", "0", "0.0", "0.000", "01", "00.5", ".5", "5.", "1.2345", "1.2.3", "1000000", "1000000.5", "-1", "+1", "1,5", "1.-5", " 1", "."]
+    === []
+
+onlyKilosAreCut :: Property
+onlyKilosAreCut =
+  [(fits Unit <$> q, fits Kilo <$> q, showQuantity Unit <$> q) | q <- map readQuantity ["2.000", "2.001"]]
+    === [(Just True, Just True, Just "2"), (Just False, Just True, Just "2.001")]
+
+-- The last one is the most that a command can say, at the highest price.
+costsRoundHalfUp :: Property
+costsRoundHalfUp =
+  [showMoney <$> (costOf <$> readQuantity q <*> readMoney p) | (q, p) <- [("1.25", "1.50"), ("0.5", "0.01"), ("0.499", "0.01"), ("0.333", "10.00"), ("999999.999", "9999999.99")]]
+    === map Just ["1.88", "0.01", "0.00", "3.33", "9999999980000.00"]
+
+wholeOnesCostTheSame :: Positive Int -> NonNegative Int -> Property
+wholeOnesCostTheSame (Positive n) (NonNegative cents) = case readMoney "0.01" of
+  Just cent -> costOf (fromInt n) (costOf (fromInt cents) cent) === costOf (fromInt (n * cents)) cent
+  Nothing -> counterexample "0.01 is money" False

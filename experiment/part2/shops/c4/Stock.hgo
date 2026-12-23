@@ -1,0 +1,69 @@
+-- Where what there is of a product is: how much each warehouse has, and how much of that is reserved.
+module Stock (Warehouse (..), Shelf (..), Shelves, mainWarehouse, noShelves, together, freeIn, arrive, leave, reserve, release, takeAway, allot) where
+
+import Command
+import Data.List (find)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Quantity (Quantity)
+import qualified Quantity as Q
+
+-- Numbered in the order they were made, which is also the order of a Map or a Set of them: number has to be the first field.
+data Warehouse = Warehouse {number :: Int, name :: WarehouseName}
+  deriving (Eq, Ord, Show)
+
+-- Of what there is, some may be reserved by orders.
+data Shelf = Shelf {there :: Quantity, reserved :: Quantity}
+  deriving (Eq, Show)
+
+-- Those of one product. A warehouse that never had any of it is not here.
+type Shelves = Map Warehouse Shelf
+
+-- The one there is from the start.
+mainWarehouse :: Warehouse
+mainWarehouse = Warehouse {number = 1, name = "MAIN"}
+
+noShelves :: Shelves
+noShelves = Map.empty
+
+-- All the warehouses as if they were one.
+together :: Shelves -> Shelf
+together shelves = Shelf {there = Q.total (map (.there) each), reserved = Q.total (map (.reserved) each)}
+  where
+    each = Map.elems shelves
+
+free :: Shelf -> Quantity
+free shelf = shelf.there `Q.minus` shelf.reserved
+
+freeIn :: Warehouse -> Shelves -> Quantity
+freeIn warehouse shelves = maybe Q.zero free (Map.lookup warehouse shelves)
+
+-- That much arrives at a warehouse, leaves it without having been reserved, is reserved, is so no longer, or leaves it
+-- having been reserved. That there is enough is for the caller to see.
+arrive, leave, reserve, release, takeAway :: Quantity -> Warehouse -> Shelves -> Shelves
+arrive n = change (`Q.plus` n) id
+leave n = change (`Q.minus` n) id
+reserve n = change id (`Q.plus` n)
+release n = change id (`Q.minus` n)
+takeAway n = change (`Q.minus` n) (`Q.minus` n)
+
+-- What becomes of what there is, and of what is reserved.
+change :: (Quantity -> Quantity) -> (Quantity -> Quantity) -> Warehouse -> Shelves -> Shelves
+change ofThere ofReserved warehouse shelves =
+  Map.insert warehouse (Shelf {there = ofThere old.there, reserved = ofReserved old.reserved}) shelves
+  where
+    old = Map.findWithDefault (Shelf {there = Q.zero, reserved = Q.zero}) warehouse shelves
+
+-- The warehouses to reserve this much in, and how much in each: the first that has it all free or, if none has, what each
+-- has free until there is enough. Nothing if there is not enough in all of them together.
+allot :: Quantity -> Shelves -> Maybe [(Warehouse, Quantity)]
+allot wanted shelves = case find (\(_, there) -> there >= wanted) frees of
+  Just (warehouse, _) -> Just [(warehouse, wanted)]
+  Nothing -> if Q.total (map snd frees) >= wanted then Just (takeInOrder wanted frees) else Nothing
+  where
+    frees = [(warehouse, free shelf) | (warehouse, shelf) <- Map.toList shelves, free shelf > Q.zero]
+
+takeInOrder :: Quantity -> [(Warehouse, Quantity)] -> [(Warehouse, Quantity)]
+takeInOrder wanted = \case
+  (warehouse, there) : rest | wanted > Q.zero -> (warehouse, min wanted there) : takeInOrder (wanted `Q.minus` there) rest
+  _ -> []

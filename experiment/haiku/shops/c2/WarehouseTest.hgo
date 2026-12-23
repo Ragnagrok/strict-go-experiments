@@ -1,0 +1,203 @@
+-- The warehouses: where stock is kept and moved, where an order reserves and ships from, and what a cancelled sending order keeps.
+module WarehouseTest
+  ( stockShowsWarehouses
+  , placeTakesWhereItFits
+  , placeSpreadsOverWarehouses
+  , shipSaysWhyNot
+  , movesOnlyWhatIsFree
+  , sendingCancelKeepsPrices
+  , warehouseTotals
+  ) where
+
+import Shop
+import Test.QuickCheck
+
+-- The example of the stock: MAIN has 6 and SOUTH 4 of APPLE, and a line for each warehouse that has any.
+stockShowsWarehouses :: Property
+stockShowsWarehouses =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "product PEN Pen 1.00"
+    , "warehouse SOUTH"
+    , "receive APPLE 6"
+    , "receive APPLE 4 SOUTH"
+    , "stock"
+    ])
+  === unlines ["APPLE 10", "  MAIN 6", "  SOUTH 4", "PEN 0"]
+
+-- A line is reserved whole in the first warehouse that has all of it free; the parcel says where it left from.
+placeTakesWhereItFits :: Property
+placeTakesWhereItFits =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "warehouse SOUTH"
+    , "receive APPLE 2"
+    , "receive APPLE 5 SOUTH"
+    , "order Ana"
+    , "add 1 APPLE 3"
+    , "place 1"
+    , "stock"
+    , "ship 1"
+    , "show 1"
+    , "stock"
+    ])
+  === unlines
+    [ "order 1"
+    , "APPLE 7 (3 reserved)"
+    , "  MAIN 2"
+    , "  SOUTH 5 (3 reserved)"
+    , "parcel 1 from SOUTH: 3 APPLE"
+    , "order 1 Ana: shipped"
+    , "  3 x APPLE Apple 1.00 = 3.00"
+    , "total 3.00"
+    , "parcel 1 from SOUTH: 3 APPLE"
+    , "APPLE 4"
+    , "  MAIN 2"
+    , "  SOUTH 2"
+    ]
+
+-- When no warehouse has all of a line free, what each has free is taken in the order they were made; the order
+-- ships from one warehouse, then from the other, and is sending in between.
+placeSpreadsOverWarehouses :: Property
+placeSpreadsOverWarehouses =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "warehouse SOUTH"
+    , "receive APPLE 2"
+    , "receive APPLE 3 SOUTH"
+    , "order Ana"
+    , "add 1 APPLE 4"
+    , "place 1"
+    , "show 1"
+    , "ship 1 SOUTH"
+    , "orders sending"
+    , "ship 1"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Ana: placed"
+    , "  4 x APPLE Apple 1.00 = 4.00"
+    , "total 4.00"
+    , "parcel 1 from SOUTH: 2 APPLE"
+    , "1 Ana sending 4.00"
+    , "parcel 2 from MAIN: 2 APPLE"
+    , "order 1 Ana: shipped"
+    , "  4 x APPLE Apple 1.00 = 4.00"
+    , "total 4.00"
+    , "parcel 1 from SOUTH: 2 APPLE"
+    , "parcel 2 from MAIN: 2 APPLE"
+    ]
+
+-- Each of these says why it cannot be done, in the order the spec gives, and changes nothing.
+shipSaysWhyNot :: Property
+shipSaysWhyNot =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "warehouse SOUTH"
+    , "receive APPLE 1 SOUTH"
+    , "order Ana"
+    , "add 1 APPLE 1"
+    , "ship 1"
+    , "ship 1 NORTH"
+    , "ship 1 SOUTH"
+    , "ship 9 NORTH"
+    , "place 1"
+    , "ship 1 MAIN"
+    , "ship 1 SOUTH"
+    , "ship 1 SOUTH"
+    , "warehouse SOUTH"
+    , "receive APPLE 1 NORTH"
+    , "receive PEAR 1 NORTH"
+    , "move APPLE 1 NORTH SOUTH"
+    ])
+  === unlines
+    [ "order 1"
+    , "error: order 1 is draft"
+    , "error: no warehouse NORTH"
+    , "error: order 1 is draft"
+    , "error: no order 9"
+    , "error: order 1 has nothing in MAIN"
+    , "parcel 1 from SOUTH: 1 APPLE"
+    , "error: order 1 is shipped"
+    , "error: warehouse SOUTH exists"
+    , "error: no warehouse NORTH"
+    , "error: no product PEAR"
+    , "error: no warehouse NORTH"
+    ]
+
+-- What is reserved does not move: only what is free in the warehouse it leaves can go.
+movesOnlyWhatIsFree :: Property
+movesOnlyWhatIsFree =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "warehouse SOUTH"
+    , "receive APPLE 3"
+    , "order Ana"
+    , "add 1 APPLE 2"
+    , "place 1"
+    , "move APPLE 2 MAIN SOUTH"
+    , "move APPLE 1 MAIN SOUTH"
+    , "move APPLE 1 NORTH SOUTH"
+    , "move APPLE 1 MAIN NORTH"
+    , "move PEAR 1 NORTH MAIN"
+    , "move APPLE 1 SOUTH MAIN"
+    , "stock"
+    ])
+  === unlines
+    [ "order 1"
+    , "error: not enough APPLE in MAIN"
+    , "error: no warehouse NORTH"
+    , "error: no warehouse NORTH"
+    , "error: no product PEAR"
+    , "APPLE 3 (2 reserved)"
+    , "  MAIN 3 (2 reserved)"
+    ]
+
+-- A sending order that is cancelled keeps the unit price of each line, though it is now for fewer; the code and the
+-- taxes are counted again on those lines.
+sendingCancelKeepsPrices :: Property
+sendingCancelKeepsPrices =
+  run (unlines
+    [ "product APPLE Apple 1.00 10%"
+    , "bulk APPLE 3 0.80"
+    , "code SPRING 10%"
+    , "warehouse SOUTH"
+    , "receive APPLE 2"
+    , "receive APPLE 2 SOUTH"
+    , "order Ana"
+    , "add 1 APPLE 4"
+    , "use 1 SPRING"
+    , "place 1"
+    , "ship 1 MAIN"
+    , "show 1"
+    , "cancel 1"
+    , "show 1"
+    , "stock"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 2 APPLE"
+    , "order 1 Ana: sending"
+    , "  4 x APPLE Apple 0.80 = 3.20"
+    , "code SPRING -0.32"
+    , "net 2.88"
+    , "tax 10% 0.29"
+    , "total 3.17"
+    , "parcel 1 from MAIN: 2 APPLE"
+    , "order 1 Ana: shipped"
+    , "  2 x APPLE Apple 0.80 = 1.60"
+    , "code SPRING -0.16"
+    , "net 1.44"
+    , "tax 10% 0.14"
+    , "total 1.58"
+    , "parcel 1 from MAIN: 2 APPLE"
+    , "APPLE 2"
+    , "  SOUTH 2"
+    ]
+
+-- What is received at each warehouse adds up, on the stock line and on its own line.
+warehouseTotals :: Positive Int -> Positive Int -> Property
+warehouseTotals (Positive a) (Positive b) = a < 500000 && b < 500000 ==>
+  run (unlines ["product PEN Pen 1.00", "warehouse SOUTH", "receive PEN " ++ show a, "receive PEN " ++ show b ++ " SOUTH", "stock"])
+    === unlines ["PEN " ++ show (a + b), "  MAIN " ++ show a, "  SOUTH " ++ show b]

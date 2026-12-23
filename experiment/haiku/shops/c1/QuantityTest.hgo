@@ -1,0 +1,30 @@
+-- The QTY of the shop: decimals up to three places, read and written as the spec gives them.
+module QuantityTest (readsQuantities, rejectsOtherQuantities, showsQuantities, showsAndReadsBack) where
+
+import qualified Data.String as S
+import Quantity
+import Test.QuickCheck
+
+readsQuantities :: Property
+readsQuantities =
+  map readQty ["2.5", "0.125", "3", "1.50", "0.5", "999999", "999999.999"]
+  === [Just 2500, Just 125, Just 3000, Just 1500, Just 500, Just 999999000, Just 999999999]
+
+rejectsOtherQuantities :: Property
+rejectsOtherQuantities =
+  map readQty ["0", "0.000", "00.5", "01", "1.", ".5", "1.5555", "1000000", "1,5", "-1", "1.2.3", ""]
+  === replicate 12 Nothing
+
+showsQuantities :: Property
+showsQuantities =
+  [showQty True 2500, showQty True 3000, showQty True 125, showQty True 0, showQty True 1005, showQty True 50, showQty False 7000]
+  === ["2.5 kg", "3 kg", "0.125 kg", "0 kg", "1.005 kg", "0.05 kg", "7"]
+
+-- What a kilo quantity is written as reads back to the same quantity; so does a whole one.
+showsAndReadsBack :: Positive Int -> Property
+showsAndReadsBack (Positive n) =
+  maybe (counterexample "no kg" False) (\s -> readQty s === Just q) (S.stripSuffix " kg" (showQty True q))
+    .&&. readQty (showQty False (w * 1000)) === Just (w * 1000)
+  where
+    q = n `mod` 999999999 + 1
+    w = n `mod` 999999 + 1

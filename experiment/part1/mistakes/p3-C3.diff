@@ -1,0 +1,66 @@
+diff -ru right/p3/internal/shop/order.go p3-C3/internal/shop/order.go
+--- right/p3/internal/shop/order.go	2026-12-22 13:50:39.025005693 -0300
++++ p3-C3/internal/shop/order.go	2026-12-22 14:04:04.913447525 -0300
+@@ -180,12 +180,12 @@
+ 	}
+ 
+ 	o.fixed = &today
+-	if l := o.lacking(); l != nil {
++	if l := s.reserve(o); l != nil {
+ 		o.state = Waiting
+ 		s.waiting = append(s.waiting, o)
+ 		return l.product.sku, nil
+ 	}
+-	s.reserve(o)
++	o.state = Placed
+ 	return "", nil
+ }
+ 
+@@ -199,15 +199,19 @@
+ 	return nil
+ }
+ 
+-// reserve makes an order placed. There has to be enough of all its lines.
+-func (s *Shop) reserve(o *order) {
++// reserve reserves what an order has, if there is enough of all its lines. If
++// not, it changes nothing, and returns the first of which there is not.
++func (s *Shop) reserve(o *order) *line {
++	if l := o.lacking(); l != nil {
++		return l
++	}
+ 	for _, l := range o.lines {
+ 		l.reserved = s.allot(l.product, l.qty)
+ 		for w, qty := range l.reserved {
+ 			l.product.adjust(w, 0, qty)
+ 		}
+ 	}
+-	o.state = Placed
++	return nil
+ }
+ 
+ // allot chooses the warehouses for a quantity: the first that has all of it
+@@ -228,20 +232,16 @@
+ 	return allotted
+ }
+ 
+-// placeWaiting places the waiting orders of which there is now enough, from the
+-// one that began to wait first, and returns them.
++// placeWaiting places the waiting orders, from the one that began to wait
++// first, and returns them.
+ func (s *Shop) placeWaiting() []OrderNumber {
+ 	var placed []OrderNumber
+-	var still []*order
+ 	for _, o := range s.waiting {
+-		if o.lacking() != nil {
+-			still = append(still, o)
+-			continue
+-		}
+ 		s.reserve(o)
++		o.state = Placed
+ 		placed = append(placed, o.number)
+ 	}
+-	s.waiting = still
++	s.waiting = nil
+ 	return placed
+ }
+ 

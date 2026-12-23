@@ -1,0 +1,39 @@
+-- The money of an order, on its own: rounding, what a code takes, and the unit price of a bulk.
+module PricingTest (roundsHalfUp, costRoundsHalfUp, unitPriceByLargestQuantity, amountIsUsedUpInOrder, totalIsNetPlusTaxes) where
+
+import Pricing
+import qualified Data.Map as Map
+import Test.QuickCheck
+
+roundsHalfUp :: Property
+roundsHalfUp = [halfUp 1 2, halfUp 1 3, halfUp 5 2, halfUp 4 3] === [1, 0, 3, 1]
+
+-- A line costs its quantity (in thousandths) by its unit price, rounded to the cent, a half up: 1.25 kg at 1.50 is 1.88.
+costRoundsHalfUp :: Property
+costRoundsHalfUp =
+  map cost [PricedLine "A" "" 1250 150 0 True, PricedLine "A" "" 500 1 0 True, PricedLine "A" "" 3000 250 0 False]
+  === [188, 1, 750]
+
+unitPriceByLargestQuantity :: Property
+unitPriceByLargestQuantity =
+  [unitPrice 100 (Map.fromList [(5, 90), (10, 80)]) q | q <- [1 .. 12]]
+  === [100, 100, 100, 100, 90, 90, 90, 90, 90, 80, 80, 80]
+
+line :: Int -> Int -> PricedLine
+line q c = PricedLine {plSku = "A", plName = "", plQty = 1000, plUnit = c, plRate = q, plKg = False}
+
+-- An amount takes all that the lines cost, in order, until it is used up: never more than the amount, nor than a line costs.
+amountIsUsedUpInOrder :: NonNegative Int -> [NonNegative Int] -> Property
+amountIsUsedUpInOrder (NonNegative a) cs =
+  property (sum takes == min a (sum (map cost ls)) && and (zipWith (<=) takes (map cost ls)))
+  where
+    ls = [line 0 c | NonNegative c <- cs]
+    takes = takesOf (Just (Code {codeName = "C", discount = Off a, forSkus = Nothing})) ls
+
+-- The total is what the lines cost less the code, plus the tax of each rate.
+totalIsNetPlusTaxes :: [(NonNegative Int, NonNegative Int)] -> Property
+totalIsNetPlusTaxes ps =
+  property (p.total == p.net + sum (map snd p.taxes) && p.net == sum (map cost ls) - p.codeTotal)
+  where
+    ls = [PricedLine {plSku = "A", plName = "", plQty = 1000, plUnit = c, plRate = r `mod` 101, plKg = False} | (NonNegative c, NonNegative r) <- ps]
+    p = priceOrder Nothing ls

@@ -1,0 +1,18 @@
+-- What the shop knows of a customer besides their orders, and how what they owe is written.
+module Account (Account (..), newAccount, showBalance) where
+
+import Money
+
+-- The numbers of their orders, from the last, all that they paid, and the most that they may owe, if there is a limit.
+data Account = Account {orders :: [Int], paid :: Money, limit :: Maybe Money}
+  deriving (Eq, Show)
+
+newAccount :: Account
+newAccount = Account {orders = [], paid = zero, limit = Nothing}
+
+-- What a customer owes is below zero when it is the shop that owes them.
+showBalance :: String -> Money -> String
+showBalance name owed
+  | owed > zero = name ++ " owes " ++ showMoney owed
+  | owed < zero = name ++ " is owed " ++ showMoney (minus zero owed)
+  | otherwise = name ++ " owes nothing"

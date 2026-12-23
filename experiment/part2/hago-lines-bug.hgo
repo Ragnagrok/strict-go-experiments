@@ -1,0 +1,6 @@
+module Main where
+
+main :: IO ()
+main = do
+  let lines = [3, 4] :: [Int]
+  print (map (\a -> a + sum lines) [1, 2])

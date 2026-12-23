@@ -1,0 +1,33 @@
+-- The three ways to start the program, as docs/README.md says.
+module Main where
+
+import Network.HTTP.Server (listen)
+import qualified Shop.State as Shop
+import System.Environment (getArgs)
+import System.Exit (exitFailure)
+import System.IO (hPutStrLn, stderr)
+import Ways.Batch (runFiles)
+import qualified Ways.Keeper as Keeper
+import Ways.Script
+import Ways.Server (serveShop)
+
+main :: IO ()
+main = getArgs >>= \case
+  [] -> getContents >>= run keepNothing Shop.empty >>= write . (.written)
+  ["serve", port] -> serve port Nothing
+  ["serve", port, file] -> serve port (Just file)
+  "serve" : _ -> stop "usage: run serve PORT [FILE]"
+  files -> runFiles files >>= write
+  where
+    write = putStr . unlines
+
+-- The port comes first: a second server on it ends without touching the journal of the first.
+serve :: String -> Maybe String -> IO ()
+serve port file = listen ("127.0.0.1:" ++ port) >>= \case
+  Left why -> stop why
+  Right listener -> Keeper.open file >>= \case
+    Left why -> stop why
+    Right keeper -> putStrLn "ready" *> serveShop listener keeper
+
+stop :: String -> IO ()
+stop why = hPutStrLn stderr why *> exitFailure

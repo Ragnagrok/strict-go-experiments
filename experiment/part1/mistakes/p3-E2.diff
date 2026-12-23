@@ -1,0 +1,77 @@
+diff -ru right/p3/internal/shop/order.go p3-E2/internal/shop/order.go
+--- right/p3/internal/shop/order.go	2026-12-22 13:50:39.025005693 -0300
++++ p3-E2/internal/shop/order.go	2026-12-22 14:04:04.913689440 -0300
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"fmt"
++	"maps"
+ 	"slices"
+ )
+ 
+@@ -77,6 +78,9 @@
+ 	return fmt.Errorf("order %d has no %s", o.number, sku)
+ }
+ 
++// lastOrder is the number of the last order that was made.
++var lastOrder OrderNumber
++
+ // NewOrder makes a draft with no lines.
+ func (s *Shop) NewOrder(customerName string) OrderNumber {
+ 	c, ok := s.customers[customerName]
+@@ -84,8 +88,9 @@
+ 		c = &customer{name: customerName}
+ 		s.customers[customerName] = c
+ 	}
+-	o := &order{number: OrderNumber(len(s.orders) + 1), customer: c, state: Draft}
+-	s.orders = append(s.orders, o)
++	lastOrder++
++	o := &order{number: lastOrder, customer: c, state: Draft}
++	s.orders[o.number] = o
+ 	c.orders = append(c.orders, o)
+ 	return o.number
+ }
+@@ -422,7 +427,8 @@
+ // Orders are all the orders, by number.
+ func (s *Shop) Orders() []OrderSummary {
+ 	all := make([]OrderSummary, len(s.orders))
+-	for i, o := range s.orders {
++	for i, n := range slices.Sorted(maps.Keys(s.orders)) {
++		o := s.orders[n]
+ 		all[i] = o.summary(s.bill(o))
+ 	}
+ 	return all
+diff -ru right/p3/internal/shop/shop.go p3-E2/internal/shop/shop.go
+--- right/p3/internal/shop/shop.go	2026-12-22 13:50:39.014850799 -0300
++++ p3-E2/internal/shop/shop.go	2026-12-22 14:04:04.913643013 -0300
+@@ -25,7 +25,7 @@
+ 	products   map[SKU]*product
+ 	warehouses []WarehouseName // in the order they were made
+ 	codes      map[CodeName]*code
+-	orders     []*order // order n is at n-1
++	orders     map[OrderNumber]*order
+ 	waiting    []*order // those in state Waiting, by when they began to wait
+ 	customers  map[string]*customer
+ }
+@@ -36,6 +36,7 @@
+ 		products:   map[SKU]*product{},
+ 		warehouses: []WarehouseName{Main},
+ 		codes:      map[CodeName]*code{},
++		orders:     map[OrderNumber]*order{},
+ 		customers:  map[string]*customer{},
+ 	}
+ }
+@@ -56,10 +57,11 @@
+ }
+ 
+ func (s *Shop) order(n OrderNumber) (*order, error) {
+-	if n < 1 || int(n) > len(s.orders) {
++	o, ok := s.orders[n]
++	if !ok {
+ 		return nil, fmt.Errorf("no order %d", n)
+ 	}
+-	return s.orders[n-1], nil
++	return o, nil
+ }
+ 
+ func (s *Shop) customer(name string) (*customer, error) {

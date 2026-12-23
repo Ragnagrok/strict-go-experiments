@@ -1,0 +1,159 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/server/routes.go new/internal/server/routes.go
+--- base/a/internal/server/routes.go	2026-12-22 17:33:02.051424229 -0300
++++ new/internal/server/routes.go	2026-12-22 17:50:07.505918804 -0300
+@@ -16,7 +16,10 @@
+ 	switch {
+ 	case !ok:
+ 	case r.Method == http.MethodPost && len(path) == 1 && path[0] == "run":
+-		s.serveRun(w, r)
++		s.serveScript(w, r, s.run)
++		return
++	case r.Method == http.MethodPost && len(path) == 1 && path[0] == "try":
++		s.serveScript(w, r, s.try)
+ 		return
+ 	case r.Method == http.MethodGet:
+ 		s.serveGet(w, r, path)
+@@ -25,15 +28,15 @@
+ 	notFound(w)
+ }
+ 
+-// serveRun has the whole script before it runs any of it, however long the
++// serveScript has the whole script before it does any of it, however long the
+ // client takes to send it.
+-func (s *Server) serveRun(w http.ResponseWriter, r *http.Request) {
++func (s *Server) serveScript(w http.ResponseWriter, r *http.Request, do func([]byte) (string, error)) {
+ 	text, err := io.ReadAll(r.Body)
+ 	if err != nil {
+ 		write(w, http.StatusBadRequest, "cannot read the script\n")
+ 		return
+ 	}
+-	answer, err := s.run(text)
++	answer, err := do(text)
+ 	if err != nil {
+ 		write(w, http.StatusInternalServerError, err.Error()+"\n")
+ 		return
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/server/server.go new/internal/server/server.go
+--- base/a/internal/server/server.go	2026-12-22 17:33:02.051442843 -0300
++++ new/internal/server/server.go	2026-12-22 17:50:07.505877271 -0300
+@@ -27,6 +27,7 @@
+ type Server struct {
+ 	mu       sync.Mutex
+ 	runner   script.Runner // guarded by mu, with its shop
++	history  []string      // guarded by mu; each line that changes something, as it ran, so that /try can make the shop again
+ 	requests int           // guarded by mu; the scripts that ran
+ 	ran      tally.Tally   // of those scripts; read with mu held, to have whole ones
+ 	changed  chan struct{} // guarded by mu; closed, and another made, after each script
+@@ -34,7 +35,16 @@
+ 
+ // New is a server of an empty shop, which it does not keep in any file.
+ func New() *Server {
+-	return &Server{runner: script.Runner{Shop: shop.New()}, changed: make(chan struct{})}
++	s := &Server{changed: make(chan struct{})}
++	s.runner = script.Runner{Shop: shop.New(), Save: s.keep}
++	return s
++}
++
++// keep remembers a line that changes something, before it runs. It is called
++// with mu held.
++func (s *Server) keep(line string) error {
++	s.history = append(s.history, line)
++	return nil
+ }
+ 
+ // Restore is a server that goes on from the journal of a file, and keeps there
+@@ -47,12 +57,18 @@
+ 			return false
+ 		}
+ 		c.Run(s.runner.Shop) // an error is the same that it answered then
++		s.history = append(s.history, line)
+ 		return true
+ 	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	s.runner.Save = j.Append
++	s.runner.Save = func(line string) error {
++		if err := j.Append(line); err != nil {
++			return err
++		}
++		return s.keep(line)
++	}
+ 	return s, nil
+ }
+ 
+@@ -87,6 +103,28 @@
+ 	return out.String(), err
+ }
+ 
++// try answers what a script would write if it ran now, one command after
++// another over the shop as it is. Nothing of it is kept: not in the shop, the
++// journal or the counts, and no client sees it.
++func (s *Server) try(text []byte) (string, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	shadow := script.Runner{Shop: shop.New()}
++	for _, line := range s.history {
++		c, err := script.Parse(line) // the lines of history were all right
++		if err != nil {
++			return "", err
++		}
++		c.Run(shadow.Shop)
++	}
++	var out strings.Builder
++	err := shadow.Run(bytes.NewReader(text), func(a script.Answer) error {
++		out.WriteString(a.String())
++		return nil
++	})
++	return out.String(), err
++}
++
+ // ask runs a command that only asks.
+ func (s *Server) ask(c script.Command) script.Answer {
+ 	s.mu.Lock()
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/server/server_test.go new/internal/server/server_test.go
+--- base/a/internal/server/server_test.go	2026-12-22 17:32:17.859367930 -0300
++++ new/internal/server/server_test.go	2026-12-22 17:50:11.624976676 -0300
+@@ -28,6 +28,12 @@
+ 	c.check("run "+script, r, err, http.StatusOK, want)
+ }
+ 
++func (c client) try(script, want string) {
++	c.t.Helper()
++	r, err := http.Post(c.url+"/try", "text/plain", strings.NewReader(script))
++	c.check("try "+script, r, err, http.StatusOK, want)
++}
++
+ func (c client) get(path string, status int, want string) {
+ 	c.t.Helper()
+ 	r, err := http.Get(c.url + path)
+@@ -99,3 +105,30 @@
+ 		t.Errorf("answered after %v, with the order already placed", waited)
+ 	}
+ }
++
++// What a script of /try answers is what it would write now, and nothing of it
++// stays: not in the shop, the journal, nor the counts.
++func TestTry(t *testing.T) {
++	file := filepath.Join(t.TempDir(), "journal")
++	restore := func() client {
++		s, err := Restore(file)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return start(t, s)
++	}
++	c := restore()
++	c.run("product PEN Pen 2.00\nreceive PEN 5\n", "")
++	c.try("order \"Ana Paz\"\nadd 1 PEN 2\nplace 1\nshow 1\nstock\nplace 1\nfoo\n",
++		"order 1\norder 1 Ana Paz: placed\n  2 x PEN Pen 2.00 = 4.00\ntotal 4.00\nPEN 5 (2 reserved)\n"+
++			"error: order 1 is placed\nerror: bad command\n")
++	c.try("order Bo\nadd 1 PEN 9\nplace 1\nstock\n", "order 1\norder 1 waits for PEN\nPEN 5\n")
++	c.get("/stock", http.StatusOK, "PEN 5\n")
++	c.get("/orders", http.StatusOK, "")
++	c.get("/order/1", http.StatusBadRequest, "error: no order 1\n")
++	c.get("/stats", http.StatusOK, "requests 1\ncommands 2\nerrors 0\n")
++
++	restore().get("/history/PEN", http.StatusOK, "+5 MAIN receive\n")
++	restore().get("/orders", http.StatusOK, "")
++	restore().get("/stats", http.StatusOK, "requests 0\ncommands 0\nerrors 0\n")
++}

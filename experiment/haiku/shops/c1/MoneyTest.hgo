@@ -1,0 +1,17 @@
+module MoneyTest (readsAmounts, rejectsOtherText, showsAndReadsBack) where
+
+import Money
+import Test.QuickCheck
+
+readsAmounts :: Property
+readsAmounts =
+  map readAmount ["1.50", "0.05", "0.50", "1200.00", "0.00", "9999999.99"]
+  === [Just 150, Just 5, Just 50, Just 120000, Just 0, Just 999999999]
+
+rejectsOtherText :: Property
+rejectsOtherText =
+  map readAmount ["01.00", "00.05", "1.5", "1.500", "1,50", "-1.00", ".50", "1.", "12345678.00", ""]
+  === replicate 10 Nothing
+
+showsAndReadsBack :: NonNegative Int -> Property
+showsAndReadsBack (NonNegative n) = let c = n `mod` 1000000000 in readAmount (showAmount c) === Just c

@@ -1,0 +1,70 @@
+-- The shop: reads commands from its input, a line each, and writes what they answer.
+module Shop (run) where
+
+import Command
+import Model (OrderNo, Qty, Sku, Warehouse)
+import Money (showCents)
+import Report
+import Store
+
+-- All the input at once: each line answers with the shop that the lines before it left.
+run :: String -> String
+run input = procedure
+  var shop = emptyStore
+  var answers = []
+  for line in lines input do
+    let (after, said) = step shop line
+    shop := after
+    answers := reverse said ++ answers
+  unlines (reverse answers)
+
+-- What one line changes, and what it answers. A change that fails leaves the shop as it was.
+step :: Store -> String -> (Store, [String])
+step st line = case readInput line of
+  Silent -> (st, [])
+  Malformed -> (st, ["error: bad command"])
+  Given cmd -> either (\p -> (st, ["error: " ++ say p])) id (execute cmd st)
+
+execute :: Command -> Store -> Either Problem (Store, [String])
+execute cmd st = case cmd of
+  DefineProduct s nm pr tax sale -> quiet (defineProduct s nm pr tax sale st)
+  DefineBulk s q pr -> quiet (defineBulk s q pr st)
+  DefineCode c d skus -> quiet (defineCode c d skus st)
+  UseCode n c -> quiet (useCode n c st)
+  NewWarehouse w -> quiet (newWarehouse w st)
+  Receive s q w -> waitingLooked (quiet (receive s q w st))
+  Move s q src dst -> quiet (moveStock s q src dst st)
+  ShowStock -> Right (st, stockLines st)
+  NewOrder c -> case newOrder c st of
+    (st', n) -> Right (st', ["order " ++ show n])
+  AddLine n s q -> quiet (addLine n s q st)
+  RemoveLine n s -> quiet (removeLine n s st)
+  PlaceOrder n -> placeOrder n st
+  ShipOrder n w -> do
+    (st', sent) <- shipOrder n w st
+    Right (st', map (uncurry (parcelLine st)) sent)
+  CancelOrder n -> waitingLooked (quiet (cancelOrder n st))
+  ShowOrder n -> do
+    o <- orderOf n st
+    Right (st, orderLines st n o)
+  ListOrders filt -> Right (st, orderListLines filt st)
+  ReturnLine n s q w -> waitingLooked (returned n s q w st)
+  Pay c amount -> quiet (payBy c amount st)
+  Balance c -> do
+    checkCustomer c st
+    Right (st, [balanceLine c (owedBy c st)])
+  Customers -> Right (st, customerLines st)
+  SetLimit c limit -> quiet (setLimit c limit st)
+
+-- A return: what comes back goes to stock, and what the customer is given back for it is written.
+returned :: OrderNo -> Sku -> Qty -> Maybe Warehouse -> Store -> Either Problem (Store, [String])
+returned n s q w st = do
+  (st', refund) <- returnItems n s q w st
+  Right (st', ["refund " ++ showCents refund])
+
+-- After each receive, return and cancel, the orders that wait are looked at, and the ones that can be placed are.
+waitingLooked :: Either Problem (Store, [String]) -> Either Problem (Store, [String])
+waitingLooked = fmap (\(s, said) -> let (s', more) = settleWaiting s in (s', said ++ more))
+
+quiet :: Either Problem Store -> Either Problem (Store, [String])
+quiet = fmap (\s -> (s, []))

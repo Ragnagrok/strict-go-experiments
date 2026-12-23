@@ -1,0 +1,166 @@
+-- The words of a command, and the forms that docs/commands.md gives for each. A reader gives Nothing for what has not its form.
+module Commands.Words
+  ( Word (..)
+  , wordsOf
+  , wordOf
+  , optional
+  , orNone
+  , state
+  , name
+  , sku
+  , warehouse
+  , codeName
+  , listName
+  , customer
+  , supplier
+  , orderId
+  , purchaseId
+  , quantity
+  , amount
+  , price
+  , percent
+  , discount
+  ) where
+
+import Data.List (find)
+import qualified Data.String as S
+import Shop.Amounts
+import Shop.Billing (Discount (..))
+import Shop.Names
+import Text.Read (readMaybe)
+
+-- What was between quotes can only be a name.
+data Word = Plain String | Quoted String
+  deriving (Eq, Show)
+
+-- Nothing if there is a quote where it cannot be.
+wordsOf :: String -> Maybe [Word]
+wordsOf line = case S.uncons rest of
+  Nothing -> Just []
+  Just ('"', quoted) -> do
+    let (inside, after) = S.break (== '"') quoted
+    more <- S.stripPrefix "\"" after
+    must (not (S.null inside) && (S.null more || S.isPrefixOf " " more))
+    (Quoted inside :) <$> wordsOf more
+  Just _ -> do
+    let (word, more) = S.break (== ' ') rest
+    must (not (S.elem '"' word))
+    (Plain word :) <$> wordsOf more
+  where
+    rest = S.dropWhile (== ' ') line
+
+-- A word that comes alone, not in a line: with spaces it can only be a name.
+wordOf :: String -> Maybe Word
+wordOf s
+  | S.null s || S.any (`elem` "\"\n") s = Nothing
+  | S.elem ' ' s = Just (Quoted s)
+  | otherwise = Just (Plain s)
+
+-- What may be at the end of a command, or not.
+optional :: (Word -> Maybe a) -> [Word] -> Maybe (Maybe a)
+optional reader = \case
+  [] -> Just Nothing
+  [word] -> Just <$> reader word
+  _ -> Nothing
+
+-- The word none, or what the reader reads.
+orNone :: (Word -> Maybe a) -> Word -> Maybe (Maybe a)
+orNone reader = \case
+  Plain "none" -> Just Nothing
+  word -> Just <$> reader word
+
+plain :: Word -> Maybe String
+plain = \case
+  Plain s -> Just s
+  Quoted _ -> Nothing
+
+-- One of the constructors of a type, by its stateName.
+state :: (Show a, Enum a, Bounded a) => Word -> Maybe a
+state word = plain word >>= \s -> find ((== s) . stateName) [minBound .. maxBound]
+
+name :: Word -> Maybe String
+name = \case
+  Plain s -> Just s
+  Quoted s -> Just s
+
+customer :: Word -> Maybe Customer
+customer word = Customer <$> name word
+
+supplier :: Word -> Maybe Supplier
+supplier word = Supplier <$> name word
+
+sku :: Word -> Maybe Sku
+sku word = Sku <$> capitals word
+
+warehouse :: Word -> Maybe Warehouse
+warehouse word = Warehouse <$> capitals word
+
+codeName :: Word -> Maybe CodeName
+codeName word = CodeName <$> capitals word
+
+listName :: Word -> Maybe ListName
+listName word = ListName <$> capitals word
+
+-- A capital letter, and then capital letters, digits and hyphens.
+capitals :: Word -> Maybe String
+capitals word = do
+  s <- plain word
+  (first, rest) <- S.uncons s
+  s <$ must (isCapital first && S.all (\c -> isCapital c || isDecimal c || c == '-') rest)
+  where
+    isCapital c = c >= 'A' && c <= 'Z'
+
+orderId :: Word -> Maybe OrderId
+orderId word = OrderId <$> position word
+
+purchaseId :: Word -> Maybe PurchaseId
+purchaseId word = PurchaseId <$> position word
+
+-- 1, 2, 3...
+position :: Word -> Maybe Int
+position word = plain word >>= whole 6 >>= satisfying (> 0)
+
+-- One to six digits, and maybe a point and one to three more.
+quantity :: Word -> Maybe Quantity
+quantity word = do
+  (units, decimals) <- S.breakOn "." <$> plain word
+  n <- whole 6 units
+  thousandths <- if S.null decimals then Just 0 else S.stripPrefix "." decimals >>= fraction
+  satisfying (> 0) (Quantity (n * 1000 + thousandths))
+  where
+    fraction s = must (not (S.null s) && S.length s <= 3) *> digits (S.justifyLeft 3 '0' s)
+
+-- Money, which may be 0.00.
+amount :: Word -> Maybe Money
+amount word = do
+  (units, decimals) <- S.breakOn "." <$> plain word
+  n <- whole 7 units
+  cents <- S.stripPrefix "." decimals
+  must (S.length cents == 2)
+  Money . (n * 100 +) <$> digits cents
+
+-- Money above 0.00.
+price :: Word -> Maybe Money
+price word = amount word >>= satisfying (> 0)
+
+percent :: Word -> Maybe Percent
+percent word = Percent <$> (plain word >>= S.stripSuffix "%" >>= whole 3 >>= satisfying (<= 100))
+
+discount :: Word -> Maybe Discount
+discount word = PercentOff <$> (percent word >>= satisfying (> Percent 0)) <|> AmountOff <$> price word
+
+-- A number of at most this many digits, with no 0 at the start unless it is 0.
+whole :: Int -> String -> Maybe Int
+whole most s = must (S.length s <= most && (s == "0" || not (S.isPrefixOf "0" s))) *> digits s
+
+digits :: String -> Maybe Int
+digits s = must (not (S.null s) && S.all isDecimal s) *> readMaybe s
+
+isDecimal :: Char -> Bool
+isDecimal c = c >= '0' && c <= '9'
+
+must :: Bool -> Maybe ()
+must holds = if holds then Just () else Nothing
+
+satisfying :: (a -> Bool) -> a -> Maybe a
+satisfying p x = x <$ must (p x)

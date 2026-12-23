@@ -1,0 +1,6 @@
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y --setopt=install_weak_deps=False install socat python3 ripgrep git-core diffutils findutils procps-ng curl gmp which file jq less tar && dnf clean all
+RUN useradd -m -u 1000 agent && mkdir -p /opt/bin /opt/go /work && chown agent /work
+ENV PATH=/opt/bin:/opt/go/bin:/usr/local/bin:/usr/bin:/bin GOROOT=/opt/go GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=mod GOTELEMETRY=off
+USER agent
+WORKDIR /work

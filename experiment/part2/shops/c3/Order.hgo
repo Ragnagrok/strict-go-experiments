@@ -1,0 +1,56 @@
+-- An order: who it is for, the state it is in, its lines, and where what it has is.
+module Order (Order (..), Item (..), Parcel (..), State (..), newOrder, sentOf, returnedOf, readState, showState) where
+
+import Bill (Bill)
+import Data.List (find)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Quantity (Quantity)
+import Warehouse (Warehouse)
+
+-- Waiting is when it was placed but there is not enough for it yet, and Sending is when a part has left and a part has not.
+data State = Draft | Waiting | Placed | Sending | Shipped | Cancelled
+  deriving (Eq, Show)
+
+data Item = Item {sku :: String, qty :: Quantity}
+  deriving (Eq, Show)
+
+data Parcel = Parcel {from :: Warehouse, items :: [Item]}
+  deriving (Eq, Show)
+
+-- The items are in the order they were added, one for each SKU, and the code is that of its discount.
+-- The bill is Nothing while the order is a draft, as it is that of today: it is kept when the order stops being one.
+-- What is reserved is what is left to send, by warehouse, and the parcels are what has left, from the first. The items of both
+-- are in the order of those of the order. What came back of what was sent is by SKU.
+data Order = Order
+  { customer :: String
+  , state :: State
+  , items :: [Item]
+  , code :: Maybe String
+  , bill :: Maybe Bill
+  , reserved :: Map Warehouse [Item]
+  , parcels :: [Parcel]
+  , returned :: Map String Quantity
+  }
+  deriving (Eq, Show)
+
+newOrder :: String -> Order
+newOrder customer =
+  Order {customer, state = Draft, items = [], code = Nothing, bill = Nothing, reserved = Map.empty, parcels = [], returned = Map.empty}
+
+-- How many of a product have left, and how many of those came back.
+sentOf, returnedOf :: String -> Order -> Quantity
+sentOf sku order = sum [i.qty | parcel <- order.parcels, i <- parcel.items, i.sku == sku]
+returnedOf sku order = fromMaybe 0 (Map.lookup sku order.returned)
+
+showState :: State -> String
+showState = \case
+  Draft -> "draft"
+  Waiting -> "waiting"
+  Placed -> "placed"
+  Sending -> "sending"
+  Shipped -> "shipped"
+  Cancelled -> "cancelled"
+
+readState :: String -> Maybe State
+readState s = find (\state -> showState state == s) [Draft, Waiting, Placed, Sending, Shipped, Cancelled]

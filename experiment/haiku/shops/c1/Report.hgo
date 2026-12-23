@@ -1,0 +1,75 @@
+-- What the queries of the shop write: the stock, an order as shown, and the list of orders.
+module Report (stockLines, showOrder, ordersLines, parcelLine, showBalance, customersLines) where
+
+import qualified Data.Map as Map
+import Data.List (intercalate)
+import Data.Maybe (isJust)
+import Model
+import Money
+import Pricing
+import Quantity
+import Store
+
+-- A line for each product, in the order of its SKU, with how many there are and how many of those are reserved.
+-- With more than one warehouse, a line follows for each warehouse that has any of it, in the order they were made.
+stockLines :: Store -> [String]
+stockLines st = concatMap productLines (Map.toList st.products)
+  where
+    productLines (s, p) =
+      (s ++ " " ++ showQty p.kilo (sum (map onHandOf (Map.elems p.levels))) ++ reservedText p.kilo (sum (map heldOf (Map.elems p.levels))))
+        : (if length st.warehouses > 1 then map (warehouseLine p) (filter (holdsAny p) st.warehouses) else [])
+    holdsAny p w = onHandOf (levelOf w p) > 0
+    warehouseLine p w = let lv = levelOf w p in "  " ++ w ++ " " ++ showQty p.kilo lv.onHand ++ reservedText p.kilo lv.held
+
+reservedText :: Bool -> Qty -> String
+reservedText kilo k = if k > 0 then " (" ++ showQty kilo k ++ " reserved)" else ""
+
+-- The order: its lines in the order they were added, the code and the net and taxes if there are any, the total,
+-- the parcels it has sent, and what has come back.
+showOrder :: Int -> Store -> Either Problem [String]
+showOrder n st = do
+  o <- findOrder n st
+  let header = "order " ++ show n ++ " " ++ o.customer ++ ": " ++ statusWord o.status
+      p = orderPriced st o
+      code = codeOf st o
+      codeLines = maybe [] (\c -> ["code " ++ c.codeName ++ " -" ++ showAmount p.codeTotal]) code
+      taxLines = ["tax " ++ show r ++ "% " ++ showAmount a | (r, a) <- p.taxes]
+      netLines = if isJust code || not (null p.taxes) then ("net " ++ showAmount p.net) : taxLines else []
+      returnedLines = [ "returned " ++ showQty (isKilo l.sku st) l.returned ++ " " ++ l.sku ++ " " ++ showAmount l.refunded
+                      | l <- o.orderLines, l.returned > 0 ]
+  pure (header : map lineText (linesPriced st o) ++ codeLines ++ netLines ++ ["total " ++ showAmount p.total]
+          ++ map (parcelLine st) o.parcels ++ returnedLines)
+
+-- What a customer owes, or is owed, as one line; a customer that is not there is an error.
+showBalance :: String -> Store -> Either Problem [String]
+showBalance c st = do
+  requireCustomer c st
+  pure [balanceLine c (owedBy st c)]
+
+customersLines :: Store -> [String]
+customersLines st = [balanceLine c (owedBy st c) | c <- customerNames st]
+
+balanceLine :: String -> Cents -> String
+balanceLine c b
+  | b > 0 = c ++ " owes " ++ showAmount b
+  | b == 0 = c ++ " owes nothing"
+  | otherwise = c ++ " is owed " ++ showAmount (negate b)
+
+-- A parcel as it is written: its number, the warehouse it leaves from, and what it has.
+parcelLine :: Store -> Parcel -> String
+parcelLine st pc = "parcel " ++ show pc.parcelNo ++ " from " ++ pc.parcelFrom ++ ": "
+  ++ intercalate ", " [showQty (isKilo s st) k ++ " " ++ s | (s, k) <- pc.parcelItems]
+
+-- A line for each order by number, or only those of the status given.
+ordersLines :: Maybe Status -> Store -> [String]
+ordersLines filt st =
+  [ show n ++ " " ++ o.customer ++ " " ++ statusWord o.status ++ " " ++ showAmount (orderTotal o)
+  | (n, o) <- Map.toList st.orders
+  , maybe True (== o.status) filt
+  ]
+  where
+    orderTotal o = (orderPriced st o).total
+
+lineText :: PricedLine -> String
+lineText l =
+  "  " ++ showQty l.plKg l.plQty ++ " x " ++ l.plSku ++ " " ++ l.plName ++ " " ++ showAmount l.plUnit ++ " = " ++ showAmount (cost l)

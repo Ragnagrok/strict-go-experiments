@@ -1,0 +1,6 @@
+a1 1 | {"ok": 33, "of": 47, "by hand failed": 0} | 6 turns, 107504 tokens of context at the end, 54438 written, cost 423636 | check-ok | 584 13648 | haiku-5-5
+a2 1 | {"ok": 33, "of": 47, "by hand failed": 0} | 6 turns, 110050 tokens of context at the end, 56301 written, cost 440829 | check-ok | 574 13141 | haiku-5-5
+c2 1 | {"ok": 33, "of": 47, "by hand failed": 0} | 9 turns, 120482 tokens of context at the end, 59914 written, cost 501269 | check-ok | 361 13465 | haiku-5-5
+c1 1 | {"ok": 33, "of": 47, "by hand failed": 0} | 9 turns, 128828 tokens of context at the end, 69554 written, cost 565202 | check-ok | 341 12867 | haiku-5-5
+b2 1 | {"ok": 47, "of": 47, "by hand failed": 0} | 8 turns, 132918 tokens of context at the end, 78571 written, cost 603529 | check-ok | 689 16508 | haiku-5-5
+b1 1 | {"ok": 47, "of": 47, "by hand failed": 0} | 8 turns, 132798 tokens of context at the end, 78158 written, cost 600545 | check-ok | 713 17108 | haiku-5-5

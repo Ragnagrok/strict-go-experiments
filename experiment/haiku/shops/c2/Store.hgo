@@ -1,0 +1,492 @@
+-- The shop's products, warehouses, codes and orders, and what each change to them does, or why it cannot be done.
+module Store
+  ( Store (..)
+  , Product (..)
+  , Order (..)
+  , Terms (..)
+  , Frozen (..)
+  , Hold
+  , Parcel (..)
+  , Returned (..)
+  , Problem
+  , say
+  , emptyStore
+  , productOf
+  , orderOf
+  , quantityText
+  , onHandAt
+  , heldAt
+  , totalOnHand
+  , totalHeld
+  , pricedLines
+  , billOf
+  , defineProduct
+  , defineBulk
+  , defineCode
+  , newWarehouse
+  , receive
+  , moveStock
+  , newOrder
+  , useCode
+  , addLine
+  , removeLine
+  , placeOrder
+  , settleWaiting
+  , shipOrder
+  , cancelOrder
+  , returnItems
+  , checkCustomer
+  , customerNames
+  , owedBy
+  , payBy
+  , setLimit
+  ) where
+
+import Data.List (partition)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import qualified Data.Set as Set
+import Data.Maybe (fromMaybe)
+import Model
+import Money (showCents, showQuantity)
+import Pricing
+
+-- A product: its name, price and tax rate now, its bulk prices (by quantity), and whether it is sold by the unit or the kilo.
+data Product = Product
+  { productName :: Name
+  , productPrice :: Cents
+  , productRate :: Percent
+  , productBulk :: Map Qty Cents
+  , productSale :: Sale
+  }
+  deriving (Eq, Show)
+
+-- What prices a line of an order: the name, the price of one at its quantity, and the tax rate of its product.
+data Terms = Terms {termName :: Name, termUnit :: Cents, termRate :: Percent}
+  deriving (Eq, Show)
+
+-- What a placed order keeps, or an order cancelled as a draft: the terms of its products and its code, as they were then.
+data Frozen = Frozen {frozenTerms :: Map Sku Terms, frozenDeal :: Maybe Deal}
+  deriving (Eq, Show)
+
+-- What a placed order still has reserved: a SKU, in a warehouse, and how many.
+type Hold = (Sku, Warehouse, Qty)
+
+-- What left one warehouse for an order, with its lines in the order of the order's lines.
+data Parcel = Parcel {parcelFrom :: Warehouse, parcelItems :: [(Sku, Qty)]}
+  deriving (Eq, Show)
+
+-- What came back of a line of an order: how many units, and what was given back for them.
+data Returned = Returned {returnedQty :: Qty, givenBack :: Cents}
+  deriving (Eq, Show)
+
+-- An order. Its lines are in the order they were added. Its coupon is the code it uses, if any. Its holds are what
+-- it still has reserved, its parcels what it has sent, in the order they left, and its returns what came back of each SKU.
+data Order = Order
+  { customer :: Name
+  , status :: OrderState
+  , items :: [(Sku, Qty)]
+  , coupon :: Maybe Code
+  , frozen :: Maybe Frozen
+  , holds :: [Hold]
+  , parcels :: [Parcel]
+  , returns :: Map Sku Returned
+  }
+  deriving (Eq, Show)
+
+-- The whole shop. Warehouses are in the order they were made. onHand and held count, for each warehouse and SKU,
+-- what is on its shelves and what the placed orders hold of it. payments is what each customer has paid, and limits
+-- the most each may owe, where there is a limit. waitQueue is the orders that wait, from the one that began to wait first.
+data Store = Store
+  { products :: Map Sku Product
+  , codes :: Map Code Deal
+  , warehouses :: [Warehouse]
+  , onHand :: Map (Warehouse, Sku) Qty
+  , held :: Map (Warehouse, Sku) Qty
+  , orders :: Map OrderNo Order
+  , nextNo :: OrderNo
+  , payments :: Map Name Cents
+  , limits :: Map Name Cents
+  , waitQueue :: [OrderNo]
+  }
+  deriving (Eq, Show)
+
+-- A change that cannot be made, as it is said back.
+data Problem
+  = NoOrder OrderNo
+  | NoProduct Sku
+  | NoCode Code
+  | NoWarehouse Warehouse
+  | WarehouseExists Warehouse
+  | WrongStatus OrderNo OrderState
+  | EmptyOrder OrderNo
+  | NotEnough Sku
+  | NotEnoughIn Sku Warehouse
+  | NothingIn OrderNo Warehouse
+  | NoLine OrderNo Sku
+  | NoCustomer Name
+  | NotSent Sku
+  | HasReturns OrderNo
+  | OverLimit Name Cents Cents
+  | SoldByKilo Sku
+  | SoldByUnit Sku
+  deriving (Eq, Show)
+
+say :: Problem -> String
+say = \case
+  NoOrder n -> "no order " ++ show n
+  NoProduct s -> "no product " ++ s
+  NoCode c -> "no code " ++ c
+  NoWarehouse w -> "no warehouse " ++ w
+  WarehouseExists w -> "warehouse " ++ w ++ " exists"
+  WrongStatus n st -> "order " ++ show n ++ " is " ++ stateName st
+  EmptyOrder n -> "order " ++ show n ++ " is empty"
+  NotEnough s -> "not enough " ++ s
+  NotEnoughIn s w -> "not enough " ++ s ++ " in " ++ w
+  NothingIn n w -> "order " ++ show n ++ " has nothing in " ++ w
+  NoLine n s -> "order " ++ show n ++ " has no " ++ s
+  NoCustomer c -> "no customer " ++ c
+  NotSent s -> "not enough " ++ s ++ " was sent"
+  HasReturns n -> "order " ++ show n ++ " has returns"
+  OverLimit c owed limit -> c ++ " would owe " ++ showCents owed ++ ", over " ++ showCents limit
+  SoldByKilo s -> s ++ " is sold by the kilo"
+  SoldByUnit s -> s ++ " is sold by the unit"
+
+emptyStore :: Store
+emptyStore = Store
+  { products = Map.empty
+  , codes = Map.empty
+  , warehouses = [mainWarehouse]
+  , onHand = Map.empty
+  , held = Map.empty
+  , orders = Map.empty
+  , nextNo = 1
+  , payments = Map.empty
+  , limits = Map.empty
+  , waitQueue = []
+  }
+
+productOf :: Sku -> Store -> Either Problem Product
+productOf s st = maybe (Left (NoProduct s)) Right (Map.lookup s (st.products))
+
+orderOf :: OrderNo -> Store -> Either Problem Order
+orderOf n st = maybe (Left (NoOrder n)) Right (Map.lookup n (st.orders))
+
+-- A quantity of a product as the spec writes it: with " kg" after it when the product is sold by the kilo.
+quantityText :: Store -> Sku -> Qty -> String
+quantityText st s q = case Map.lookup s (st.products) of
+  Just p | p.productSale == ByKilo -> showQuantity q ++ " kg"
+  _ -> showQuantity q
+
+-- What a warehouse has of a SKU on its shelves, and what of that the placed orders hold.
+onHandAt :: Warehouse -> Sku -> Store -> Qty
+onHandAt w s st = fromMaybe 0 (Map.lookup (w, s) (st.onHand))
+
+heldAt :: Warehouse -> Sku -> Store -> Qty
+heldAt w s st = fromMaybe 0 (Map.lookup (w, s) (st.held))
+
+-- What the warehouses have of a SKU together.
+totalOnHand :: Sku -> Store -> Qty
+totalOnHand s st = sum [onHandAt w s st | w <- st.warehouses]
+
+totalHeld :: Sku -> Store -> Qty
+totalHeld s st = sum [heldAt w s st | w <- st.warehouses]
+
+-- What is on the shelves of a warehouse and is not held by a placed order.
+freeAt :: Warehouse -> Sku -> Store -> Qty
+freeAt w s st = onHandAt w s st - heldAt w s st
+
+checkWarehouse :: Warehouse -> Store -> Either Problem ()
+checkWarehouse w st = if elem w (st.warehouses) then Right () else Left (NoWarehouse w)
+
+-- A product sold by the unit has whole quantities only; one sold by the kilo may have any.
+wholeFor :: Sku -> Qty -> Store -> Either Problem ()
+wholeFor s q st = do
+  p <- productOf s st
+  if p.productSale == ByUnit && q `mod` 1000 /= 0 then Left (SoldByUnit s) else Right ()
+
+addOnHand :: Warehouse -> Sku -> Qty -> Store -> Store
+addOnHand w s q st = st {onHand = Map.insertWith (+) (w, s) q (st.onHand)}
+
+-- The terms of a product as they are today, for a line of this quantity.
+todayTerms :: Store -> Sku -> Qty -> Terms
+todayTerms st s q = case Map.lookup s (st.products) of
+  Just p -> Terms (p.productName) (unitPrice (p.productPrice) (p.productBulk) q) (p.productRate)
+  Nothing -> Terms "" 0 0
+
+-- The code of an order: the one it uses now, or the one it had when it was placed.
+dealOf :: Store -> Order -> Maybe Deal
+dealOf st o = case o.frozen of
+  Just f -> f.frozenDeal
+  Nothing -> o.coupon >>= (\c -> Map.lookup c (st.codes))
+
+-- The lines of an order, each at its quantity. A draft is priced as things are today, any other order as they were
+-- when it was placed (or cancelled as a draft), with the price it had then.
+pricedLines :: Store -> Order -> [Priced]
+pricedLines st o = [line s q | (s, q) <- o.items]
+  where
+    line s q = case o.frozen of
+      Just f -> priced s q (fromMaybe (Terms "" 0 0) (Map.lookup s (f.frozenTerms)))
+      Nothing -> priced s q (todayTerms st s q)
+    priced s q t = Priced {pSku = s, pName = t.termName, pUnit = t.termUnit, pRate = t.termRate, pQty = q}
+
+-- What an order comes to, with its code and taxes.
+billOf :: Store -> Order -> Bill
+billOf st o = settle (dealOf st o) (pricedLines st o)
+
+-- What an order keeps when it is placed, or cancelled as a draft: the prices of its products and its code, as they are now.
+freezeOf :: Store -> Order -> Frozen
+freezeOf st o = Frozen {frozenTerms = Map.fromList [(s, todayTerms st s q) | (s, q) <- o.items], frozenDeal = dealOf st o}
+
+-- A product, with its price, tax and sale. Given again, it keeps what it was sold by: a kilo stays one, a unit stays one.
+defineProduct :: Sku -> Name -> Cents -> Percent -> Sale -> Store -> Either Problem Store
+defineProduct s nm pr tax sale st = do
+  mapM_ (\p -> if p.productSale == sale then Right () else Left (soldAs p)) (Map.lookup s (st.products))
+  Right (st {products = Map.insert s (renamed (Map.lookup s (st.products))) (st.products)})
+  where
+    soldAs p = if p.productSale == ByKilo then SoldByKilo s else SoldByUnit s
+    renamed (Just p) = p {productName = nm, productPrice = pr, productRate = tax}
+    renamed Nothing = Product {productName = nm, productPrice = pr, productRate = tax, productBulk = Map.empty, productSale = sale}
+
+-- A bulk price for a product, from a quantity on. The same quantity given again is the new price.
+defineBulk :: Sku -> Qty -> Cents -> Store -> Either Problem Store
+defineBulk s q pr st = do
+  p <- productOf s st
+  wholeFor s q st
+  Right (st {products = Map.insert s (p {productBulk = Map.insert q pr (p.productBulk)}) (st.products)})
+
+-- A code, for the products given, or for all of them. The same code given again is the new one.
+defineCode :: Code -> Discount -> Maybe [Sku] -> Store -> Either Problem Store
+defineCode c d skus st = do
+  mapM_ (\s -> productOf s st) (fromMaybe [] skus)
+  Right (st {codes = Map.insert c (Deal {dealCode = c, dealDiscount = d, dealFor = fmap Set.fromList skus}) (st.codes)})
+
+-- A warehouse, after the ones there are. It has nothing on its shelves.
+newWarehouse :: Warehouse -> Store -> Either Problem Store
+newWarehouse w st
+  | elem w (st.warehouses) = Left (WarehouseExists w)
+  | otherwise = Right (st {warehouses = st.warehouses ++ [w]})
+
+-- What arrives at a warehouse, or at MAIN when none is given.
+receive :: Sku -> Qty -> Maybe Warehouse -> Store -> Either Problem Store
+receive s q mw st = do
+  _ <- productOf s st
+  mapM_ (\w -> checkWarehouse w st) mw
+  wholeFor s q st
+  Right (addOnHand (fromMaybe mainWarehouse mw) s q st)
+
+-- What is moved from a warehouse to another: only what is free there, as what is reserved does not move.
+moveStock :: Sku -> Qty -> Warehouse -> Warehouse -> Store -> Either Problem Store
+moveStock s q src dst st = do
+  _ <- productOf s st
+  checkWarehouse src st
+  checkWarehouse dst st
+  wholeFor s q st
+  if freeAt src s st >= q then Right () else Left (NotEnoughIn s src)
+  Right (addOnHand dst s q (addOnHand src s (negate q) st))
+
+-- A new draft order, with the number it gets.
+newOrder :: Name -> Store -> (Store, OrderNo)
+newOrder c st = (st {orders = Map.insert n o (st.orders), nextNo = n + 1}, n)
+  where
+    n = st.nextNo
+    o = Order {customer = c, status = Draft, items = [], coupon = Nothing, frozen = Nothing, holds = [], parcels = [], returns = Map.empty}
+
+-- The code of a draft: one of the codes there are, or none (Nothing).
+useCode :: OrderNo -> Maybe Code -> Store -> Either Problem Store
+useCode n c st = do
+  o <- orderOf n st
+  mapM_ (\code -> if Map.member code (st.codes) then Right () else Left (NoCode code)) c
+  d <- asDraft n o
+  Right (putOrder n (d {coupon = c}) st)
+
+addLine :: OrderNo -> Sku -> Qty -> Store -> Either Problem Store
+addLine n s q st = do
+  o <- orderOf n st
+  _ <- productOf s st
+  wholeFor s q st
+  d <- asDraft n o
+  Right (putOrder n (d {items = addItem s q (d.items)}) st)
+
+removeLine :: OrderNo -> Sku -> Store -> Either Problem Store
+removeLine n s st = do
+  o <- orderOf n st
+  d <- asDraft n o
+  if any ((== s) . fst) (d.items) then Right () else Left (NoLine n s)
+  Right (putOrder n (d {items = filter ((/= s) . fst) (d.items)}) st)
+
+-- Each line is reserved whole in the first warehouse, in the order they were made, that has all of it free. If none
+-- has, what each has free is taken, in that order, until there is enough.
+allocate :: Store -> Sku -> Qty -> Either Problem [Hold]
+allocate st s q = case [w | w <- st.warehouses, freeAt w s st >= q] of
+  (w : _) -> Right [(s, w, q)]
+  [] -> if sum [freeAt w s st | w <- st.warehouses] < q
+    then Left (NotEnough s)
+    else Right (spread st s q (st.warehouses))
+
+spread :: Store -> Sku -> Qty -> [Warehouse] -> [Hold]
+spread _ _ _ [] = []
+spread st s q (w : ws)
+  | q <= 0 = []
+  | t > 0 = (s, w, t) : spread st s (q - t) ws
+  | otherwise = spread st s q ws
+  where
+    t = min q (max 0 (freeAt w s st))
+
+-- A draft is placed: what it has is reserved, and its prices and code are kept. When some of it is not in stock, it
+-- waits instead: nothing is reserved, and the line says the SKU it waits for. The customer's limit is looked at first.
+placeOrder :: OrderNo -> Store -> Either Problem (Store, [String])
+placeOrder n st = do
+  o <- orderOf n st
+  d <- asDraft n o
+  if null (d.items) then Left (EmptyOrder n) else Right ()
+  let would = owedBy (d.customer) st + (billOf st d).billTotal
+  mapM_ (\limit -> if would > limit then Left (OverLimit (d.customer) would limit) else Right ()) (Map.lookup (d.customer) (st.limits))
+  case concat <$> mapM (\(s, q) -> allocate st s q) (d.items) of
+    Right reservations -> Right (putOrder n (d {status = Placed, frozen = Just (freezeOf st d), holds = reservations}) (reserve reservations st), [])
+    Left (NotEnough s) -> Right (waitFor n d s st, ["order " ++ show n ++ " waits for " ++ s])
+    Left other -> Left other
+
+-- The order waits, as if it was placed, at the end of the queue of those that wait.
+waitFor :: OrderNo -> Order -> Sku -> Store -> Store
+waitFor n d _ st = st {orders = Map.insert n waiting (st.orders), waitQueue = st.waitQueue ++ [n]}
+  where
+    waiting = d {status = Waiting, frozen = Just (freezeOf st d), holds = []}
+
+-- The orders that wait are looked at, from the one that began to wait first. One of which there is now enough of every
+-- line is placed, reserving as place does, and writes its line; one of which there is not goes on waiting.
+settleWaiting :: Store -> (Store, [String])
+settleWaiting st0 = foldl look (st0, []) (st0.waitQueue)
+  where
+    look (st, said) n = case Map.lookup n (st.orders) of
+      Just o | o.status == Waiting -> case concat <$> mapM (\(s, q) -> allocate st s q) (o.items) of
+        Right reservations ->
+          let placed = putOrder n (o {status = Placed, holds = reservations}) st
+          in (dropWaiting n (reserve reservations placed), said ++ ["order " ++ show n ++ " placed"])
+        Left _ -> (st, said)
+      _ -> (st, said)
+
+dropWaiting :: OrderNo -> Store -> Store
+dropWaiting n st = st {waitQueue = filter (/= n) (st.waitQueue)}
+
+-- Ships what an order has reserved in one warehouse, or in all of them. Each warehouse that sends gives a parcel,
+-- numbered after those the order has sent; the parcels are returned with their numbers.
+shipOrder :: OrderNo -> Maybe Warehouse -> Store -> Either Problem (Store, [(Int, Parcel)])
+shipOrder n mw st = do
+  o <- orderOf n st
+  mapM_ (\w -> checkWarehouse w st) mw
+  if o.status == Placed || o.status == Sending then Right () else Left (WrongStatus n (o.status))
+  mapM_ (\w -> if holdsIn w o then Right () else Left (NothingIn n w)) mw
+  let chosen = maybe [w | w <- st.warehouses, holdsIn w o] (\w -> [w]) mw
+      sent = [Parcel w [(s, q) | (s, _) <- o.items, (t, x, q) <- o.holds, t == s, x == w] | w <- chosen]
+      (shipping, remaining) = partition (\(_, x, _) -> elem x chosen) (o.holds)
+      numbered = zip [length (o.parcels) + 1 ..] sent
+      o' = o {status = if null remaining then Shipped else Sending, holds = remaining, parcels = o.parcels ++ sent}
+  Right (putOrder n o' (takeHolds shipping st), numbered)
+
+holdsIn :: Warehouse -> Order -> Bool
+holdsIn w o = any (\(_, x, _) -> x == w) (o.holds)
+
+-- A draft, a placed or a waiting order is cancelled, and what it has reserved is no longer. A sending order keeps what
+-- left, each line at the price it had, and is shipped.
+cancelOrder :: OrderNo -> Store -> Either Problem Store
+cancelOrder n st = do
+  o <- orderOf n st
+  case o.status of
+    Draft -> Right (putOrder n (o {status = Cancelled, frozen = Just (freezeOf st o)}) st)
+    Placed -> Right (putOrder n (o {status = Cancelled, holds = []}) (releaseHolds (o.holds) st))
+    Waiting -> Right (dropWaiting n (putOrder n (o {status = Cancelled}) st))
+    Sending
+      | not (Map.null (o.returns)) -> Left (HasReturns n)
+      | otherwise -> Right (putOrder n (o {status = Shipped, holds = [], items = leftItems o}) (releaseHolds (o.holds) st))
+    other -> Left (WrongStatus n other)
+
+-- The lines of a sending order that were cancelled: what left of each, when some did.
+leftItems :: Order -> [(Sku, Qty)]
+leftItems o = [(s, q - stuck s) | (s, q) <- o.items, q > stuck s]
+  where
+    stuck s = sum [k | (t, _, k) <- o.holds, t == s]
+
+-- Only a draft changes, and the lines of a draft are kept in the order they were added.
+asDraft :: OrderNo -> Order -> Either Problem Order
+asDraft n o = if o.status == Draft then Right o else Left (WrongStatus n (o.status))
+
+addItem :: Sku -> Qty -> [(Sku, Qty)] -> [(Sku, Qty)]
+addItem s q ls
+  | any ((== s) . fst) ls = [(t, if t == s then k + q else k) | (t, k) <- ls]
+  | otherwise = ls ++ [(s, q)]
+
+putOrder :: OrderNo -> Order -> Store -> Store
+putOrder n o st = st {orders = Map.insert n o (st.orders)}
+
+-- Reserves what the holds say, in their warehouses.
+reserve :: [Hold] -> Store -> Store
+reserve hs st = st {held = foldl (\m (s, w, q) -> Map.insertWith (+) (w, s) q m) (st.held) hs}
+
+releaseHolds :: [Hold] -> Store -> Store
+releaseHolds hs st = st {held = foldl (\m (s, w, q) -> Map.adjust (subtract q) (w, s) m) (st.held) hs}
+
+-- What is held and leaves its warehouse: it is no longer on the shelves nor reserved.
+takeHolds :: [Hold] -> Store -> Store
+takeHolds hs st = releaseHolds hs (st {onHand = foldl (\m (s, w, q) -> Map.adjust (subtract q) (w, s) m) (st.onHand) hs})
+
+-- The customers are the names of the orders there are, of any state, each as one customer; the same name is the same one.
+customerNames :: Store -> [Name]
+customerNames st = Set.toAscList (Set.fromList (map (.customer) (Map.elems (st.orders))))
+
+ordersOf :: Name -> Store -> [Order]
+ordersOf c st = [o | o <- Map.elems (st.orders), o.customer == c]
+
+checkCustomer :: Name -> Store -> Either Problem ()
+checkCustomer c st = if null (ordersOf c st) then Left (NoCustomer c) else Right ()
+
+-- What a customer owes, in cents, and a negative amount when they are owed: the total of each order of theirs that is
+-- placed, waiting, sending or shipped, less what was given back, less what they paid.
+owedBy :: Name -> Store -> Cents
+owedBy c st = owed - given - paid
+  where
+    owed = sum [(billOf st o).billTotal | o <- ordersOf c st, elem (o.status) [Placed, Waiting, Sending, Shipped]]
+    given = sum [r.givenBack | o <- ordersOf c st, r <- Map.elems (o.returns)]
+    paid = Map.findWithDefault 0 c (st.payments)
+
+payBy :: Name -> Cents -> Store -> Either Problem Store
+payBy c amount st = do
+  checkCustomer c st
+  Right (st {payments = Map.insertWith (+) c amount (st.payments)})
+
+-- The most a customer may owe, or no limit at all (Nothing).
+setLimit :: Name -> Maybe Cents -> Store -> Either Problem Store
+setLimit c limit st = do
+  checkCustomer c st
+  Right (st {limits = case limit of
+    Just m -> Map.insert c m (st.limits)
+    Nothing -> Map.delete c (st.limits)})
+
+-- What of a SKU has been sent in the parcels of an order.
+soldOf :: Sku -> Order -> Qty
+soldOf s o = sum [q | p <- o.parcels, (t, q) <- p.parcelItems, t == s]
+
+-- What a line of an order comes to with its discount and tax, and how many units it has.
+lineOf :: Store -> Order -> Sku -> Maybe (Cents, Qty)
+lineOf st o s = case [(g, l.pQty) | (l, g) <- zip ls (lineGrosses (dealOf st o) ls), l.pSku == s] of
+  (x : _) -> Just x
+  [] -> Nothing
+  where
+    ls = pricedLines st o
+
+-- The customer brings back some of what was sent, to a warehouse or to MAIN. What is given back is what all that has
+-- come back of the line is worth, less what was given back before; the answer is what is given back now.
+returnItems :: OrderNo -> Sku -> Qty -> Maybe Warehouse -> Store -> Either Problem (Store, Cents)
+returnItems n s q mw st = do
+  o <- orderOf n st
+  mapM_ (\w -> checkWarehouse w st) mw
+  if elem (o.status) [Sending, Shipped] then Right () else Left (WrongStatus n (o.status))
+  if any ((== s) . fst) (o.items) then Right () else Left (NoLine n s)
+  wholeFor s q st
+  let prev = Map.findWithDefault (Returned 0 0) s (o.returns)
+  if q > soldOf s o - prev.returnedQty then Left (NotSent s) else Right ()
+  (gross, units) <- maybe (Left (NoLine n s)) Right (lineOf st o s)
+  let total = shareOf gross (prev.returnedQty + q) units
+      back = Returned {returnedQty = prev.returnedQty + q, givenBack = total}
+      w = fromMaybe mainWarehouse mw
+  Right (addOnHand w s q (putOrder n (o {returns = Map.insert s back (o.returns)}) st), total - prev.givenBack)

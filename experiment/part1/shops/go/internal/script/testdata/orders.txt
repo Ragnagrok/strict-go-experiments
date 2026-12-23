@@ -1,0 +1,89 @@
+product PEN "Blue pen" 2.00
+product APPLE "Red apple" 1.50
+receive APPLE 10
+receive NONE 1
+> error: no product NONE
+order "Ana Paz"
+> order 1
+order Bo
+> order 2
+place 1
+> error: order 1 is empty
+add 7 NONE 1
+> error: no order 7
+add 1 NONE 1
+> error: no product NONE
+add 1 PEN 1
+add 1 APPLE 1
+add 1 APPLE 1
+remove 1 NONE
+> error: order 1 has no NONE
+remove 7 PEN
+> error: no order 7
+remove 1 PEN
+add 1 PEN 1
+receive PEN 1
+# A draft is of today.
+product APPLE Apple 3.00
+show 1
+> order 1 Ana Paz: draft
+>   2 x APPLE Apple 3.00 = 6.00
+>   1 x PEN Blue pen 2.00 = 2.00
+> total 8.00
+product APPLE "Red apple" 1.50
+place 1
+# A placed order is not.
+product APPLE Apple 3.00
+show 1
+> order 1 Ana Paz: placed
+>   2 x APPLE Red apple 1.50 = 3.00
+>   1 x PEN Blue pen 2.00 = 2.00
+> total 5.00
+stock
+> APPLE 10 (2 reserved)
+> PEN 1 (1 reserved)
+orders
+> 1 Ana Paz placed 5.00
+> 2 Bo draft 0.00
+orders placed
+> 1 Ana Paz placed 5.00
+orders shipped
+add 1 PEN 1
+> error: order 1 is placed
+remove 1 NONE
+> error: order 1 is placed
+place 1
+> error: order 1 is placed
+ship 2
+> error: order 2 is draft
+ship 1
+> parcel 1 from MAIN: 2 APPLE, 1 PEN
+stock
+> APPLE 8
+> PEN 0
+cancel 1
+> error: order 1 is shipped
+ship 1
+> error: order 1 is shipped
+# Cancelled as a draft, it is of that moment.
+add 2 APPLE 1
+cancel 2
+product APPLE Other 9.00
+show 2
+> order 2 Bo: cancelled
+>   1 x APPLE Apple 3.00 = 3.00
+> total 3.00
+cancel 2
+> error: order 2 is cancelled
+# A placed order that is cancelled frees what it had.
+order Bo
+> order 3
+add 3 APPLE 8
+place 3
+stock
+> APPLE 8 (8 reserved)
+> PEN 0
+cancel 3
+stock
+> APPLE 8
+> PEN 0

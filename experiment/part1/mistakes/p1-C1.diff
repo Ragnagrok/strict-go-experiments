@@ -1,0 +1,36 @@
+diff -ru right/p1/Batch.hgo p1-C1/Batch.hgo
+--- right/p1/Batch.hgo	2026-12-22 13:50:50.041888579 -0300
++++ p1-C1/Batch.hgo	2026-12-22 14:05:19.581243000 -0300
+@@ -13,7 +13,7 @@
+ import Script
+ import qualified Shop
+ 
+-data Outcome = Unreadable | Ran {commands :: Int, errors :: Int}
++data Outcome = Ran {commands :: Int, errors :: Int}
+   deriving (Eq, Show)
+ 
+ -- How many times each error came, in all the scripts: the only thing that they share.
+@@ -31,9 +31,7 @@
+   summary (zip files outcomes) <$> readMVar tally
+ 
+ runFile :: MVar Tally -> String -> IO Outcome
+-runFile tally file = readFile file >>= \case
+-  Left _ -> pure Unreadable
+-  Right script -> runScript tally script
++runFile tally file = readFile file >>= runScript tally
+ 
+ runScript :: MVar Tally -> String -> IO Outcome
+ runScript tally script = do
+@@ -52,11 +50,8 @@
+ -- A line for each file, one for each different error, from the most frequent, and the total.
+ summary :: [(String, Outcome)] -> Tally -> [String]
+ summary outcomes tally =
+-  [file ++ ": " ++ describe outcome | (file, outcome) <- outcomes]
++  [file ++ ": " ++ counts c e | (file, Ran c e) <- outcomes]
+     ++ [show times ++ " " ++ problem | (problem, times) <- sortOn (Down . snd) (Map.toList tally)]
+     ++ ["total " ++ counts (sum [c | (_, Ran c _) <- outcomes]) (sum [e | (_, Ran _ e) <- outcomes])]
+   where
+-    describe = \case
+-      Unreadable -> "cannot be read"
+-      Ran {commands, errors} -> counts commands errors
+     counts c e = show c ++ " commands, " ++ show e ++ " errors"

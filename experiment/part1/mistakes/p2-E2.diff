@@ -1,0 +1,77 @@
+diff -ru right/p2/internal/shop/ordering.go p2-E2/internal/shop/ordering.go
+--- right/p2/internal/shop/ordering.go	2026-12-22 13:53:32.530406657 -0300
++++ p2-E2/internal/shop/ordering.go	2026-12-22 14:04:25.402811750 -0300
+@@ -1,20 +1,25 @@
+ package shop
+ 
+ import (
++	"maps"
+ 	"slices"
+ 
+ 	"shop/internal/amount"
+ )
+ 
++// lastOrder is the number of the last order that was made.
++var lastOrder OrderNumber
++
+ // NewOrder makes an order with no lines, whose customer is new if it is their first.
+ func (s *Shop) NewOrder(name string) OrderNumber {
+ 	c := s.customerOrNew(name)
++	lastOrder++
+ 	o := &order{
+-		number:   OrderNumber(len(s.orders) + 1),
++		number:   lastOrder,
+ 		customer: c,
+ 		stage:    &draft{lines: nil, code: NoCode},
+ 	}
+-	s.orders = append(s.orders, o)
++	s.orders[o.number] = o
+ 	c.orders = append(c.orders, o)
+ 	return o.number
+ }
+@@ -331,8 +336,8 @@
+ // Orders are all the orders, by number.
+ func (s *Shop) Orders() []OrderView {
+ 	views := make([]OrderView, 0, len(s.orders))
+-	for _, o := range s.orders {
+-		views = append(views, s.view(o))
++	for _, n := range slices.Sorted(maps.Keys(s.orders)) {
++		views = append(views, s.view(s.orders[n]))
+ 	}
+ 	return views
+ }
+diff -ru right/p2/internal/shop/shop.go p2-E2/internal/shop/shop.go
+--- right/p2/internal/shop/shop.go	2026-12-22 13:50:54.635444251 -0300
++++ p2-E2/internal/shop/shop.go	2026-12-22 14:04:25.402765666 -0300
+@@ -10,7 +10,7 @@
+ 	inventory *inventory
+ 	codes     map[CodeName]Code
+ 	customers map[string]*customer
+-	orders    []*order // the one of number n is at n-1
++	orders    map[OrderNumber]*order
+ 	waiting   []*order // from the one that began to wait first
+ }
+ 
+@@ -21,7 +21,7 @@
+ 		inventory: newInventory(),
+ 		codes:     map[CodeName]Code{},
+ 		customers: map[string]*customer{},
+-		orders:    nil,
++		orders:    map[OrderNumber]*order{},
+ 		waiting:   nil,
+ 	}
+ }
+@@ -42,10 +42,11 @@
+ }
+ 
+ func (s *Shop) order(n OrderNumber) (*order, error) {
+-	if n < 1 || int(n) > len(s.orders) {
++	o, ok := s.orders[n]
++	if !ok {
+ 		return nil, errNoOrder(n)
+ 	}
+-	return s.orders[n-1], nil
++	return o, nil
+ }
+ 
+ func (s *Shop) customer(name string) (*customer, error) {

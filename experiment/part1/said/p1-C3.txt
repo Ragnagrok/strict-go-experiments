@@ -1,0 +1,8 @@
+./Perform.hgo:211:20: in placeQueued: type mismatch: expected Shop, got Maybe Shop
+    |
+211 | placeQueued shop = procedure
+    |                    ^^^^^^^^^
+
+Hint: a Maybe Shop is not a Shop: in Hago head, last, (!!), lookup, read, maximum and
+digitToInt give a Maybe, which is Nothing when there is no value. Match it with case, or
+give a default with fromMaybe.

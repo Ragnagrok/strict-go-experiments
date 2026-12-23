@@ -1,0 +1,3 @@
+internal/shop/ordering.go:11:5: [globals] lastOrder has no value here, so something changes it: make it a field of a struct that is passed
+internal/shop/ordering.go:16:2: [globals] lastOrder changes, and every function can see it: make it a field of a struct that is passed
+internal/shop/ordering.go:340:32: [nil] a key that is not there gives a nil: write v, ok := m[k], and look at ok

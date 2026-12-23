@@ -1,0 +1,50 @@
+-- A script: a line for each command, done one after another in a shop.
+module Ways.Script (Run (..), run, keepNothing) where
+
+import Commands.Command
+import Commands.Perform
+import Commands.Problem
+import qualified Data.String as S
+import Shop.State (Shop)
+import qualified Ways.Tally as Tally
+import Ways.Tally (Tally)
+
+-- What a script leaves: the shop, the lines that it wrote and the count of its commands.
+data Run = Run {shop :: Shop, written :: [String], tally :: Tally}
+
+-- Each line of a command that changes something is given to save before it is done, and is not done if save says no.
+-- A line that fails leaves the shop as it was.
+run :: (String -> IO Bool) -> Shop -> String -> IO Run
+run save start script = do
+  var shop = start
+  var written = []
+  var tally = Tally.none
+  for line in filter (not . isNothing) (lines script) do
+    outcome <- obey save shop line
+    case outcome of
+      Left problem -> do
+        written := [errorLine problem] : written
+        tally := Tally.count (Just problem) tally
+      Right (after, said) -> do
+        shop := after
+        written := said : written
+        tally := Tally.count Nothing tally
+  pure (Run {shop, written = concat (reverse written), tally})
+
+obey :: (String -> IO Bool) -> Shop -> String -> IO (Either Problem (Shop, [String]))
+obey save shop line = case readCommand line of
+  Nothing -> pure (Left BadCommand)
+  Just (Ask question) -> pure ((shop,) <$> answer question shop)
+  Just (Change change) -> do
+    saved <- save line
+    pure (if saved then perform change shop else Left NotSaved)
+
+-- For a script that no journal keeps.
+keepNothing :: String -> IO Bool
+keepNothing _ = pure True
+
+-- Blank, or a comment.
+isNothing :: String -> Bool
+isNothing line = S.null rest || S.isPrefixOf "#" rest
+  where
+    rest = S.dropWhile (== ' ') line

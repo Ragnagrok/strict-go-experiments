@@ -1,0 +1,31 @@
+-- A script: a line for each command, done one after another in a shop.
+module Script (commandLines, obey, answer) where
+
+import Command
+import Perform
+import Problem
+import Shop
+import qualified Data.String as S
+
+-- The lines that are not nothing.
+commandLines :: String -> [String]
+commandLines script = [line | line <- lines script, not (isNothing (S.dropWhile (== ' ') line))]
+  where
+    isNothing rest = S.null rest || S.isPrefixOf "#" rest
+
+-- What a line does to the shop, and what it answers.
+obey :: Shop -> String -> Either Problem (Shop, [String])
+obey shop line = maybe (Left BadCommand) (perform shop) (readCommand line)
+
+-- All that a script writes, from an empty shop. A line that fails leaves the shop as it was.
+answer :: String -> String
+answer script = procedure
+  var shop = empty
+  var answers = []
+  for line in commandLines script do
+    case obey shop line of
+      Left problem -> answers := ["error: " ++ say problem] : answers
+      Right (after, said) -> do
+        shop := after
+        answers := said : answers
+  unlines (concat (reverse answers))

@@ -1,0 +1,6 @@
+/bin/
+/examples/shop1/shop1
+/testdata/holes/holes
+/experiment/part1/strict-frozen
+*.bin
+__pycache__/

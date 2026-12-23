@@ -1,0 +1,12 @@
+-- How the numbers of a command are written.
+module Digits (digits, isWhole) where
+
+import qualified Data.String as S
+
+-- Digits, with no 0 at the start but for a 0 alone.
+isWhole :: String -> Bool
+isWhole text = not (S.null text) && digits text && (text == "0" || not (S.isPrefixOf "0" text))
+
+-- Only those of ASCII.
+digits :: String -> Bool
+digits = S.all (`elem` "0123456789")

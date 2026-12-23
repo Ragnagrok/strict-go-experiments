@@ -1,0 +1,73 @@
+module CommandTest (readsCommands, readsTaxesAndDiscounts, readsWarehouses, readsReturnsAndAccounts, readsKilosAndWaiting, readsNames, refusesBadCommands, leavesOutNothings) where
+
+import Bill
+import Command
+import Money
+import Quantity
+import Shop (Status (..), Terms (..))
+import Test.QuickCheck
+
+readsCommands :: Property
+readsCommands =
+  map readCommand ["  product  T-SHIRT2 \"Blue  one\" 0.05 ", "receive A 999999", "stock", "add 1 A 2", "remove 1 A", "orders", "orders cancelled"]
+    === map Just [SetProduct "T-SHIRT2" Terms {name = "Blue  one", price = Money 5, tax = Percent 0, measure = ByUnit}, Receive "A" 999999 "MAIN", ShowStock, Add 1 "A" 2, Remove 1 "A", ListOrders Nothing, ListOrders (Just Cancelled)]
+
+readsTaxesAndDiscounts :: Property
+readsTaxesAndDiscounts =
+  map readCommand ["product A x 1.00 21%", "bulk A 12 1.25", "code C-1 10%", "code C 0.50 A B", "use 1 C", "use 1 none"]
+    === map Just
+      [ SetProduct "A" Terms {name = "x", price = Money 100, tax = Percent 21, measure = ByUnit}, SetBulk "A" 12 (Money 125)
+      , SetCode "C-1" Code {discount = PercentOff (Percent 10), only = []}, SetCode "C" Code {discount = AmountOff (Money 50), only = ["A", "B"]}
+      , Use 1 (Just "C"), Use 1 Nothing
+      ]
+
+readsWarehouses :: Property
+readsWarehouses =
+  map readCommand ["warehouse W-1", "receive A 1 W-1", "move A 2 MAIN W-1", "ship 1", "ship 1 W-1", "orders sending"]
+    === map Just [NewWarehouse "W-1", Receive "A" 1 "W-1", Move "A" 2 "MAIN" "W-1", Ship 1 Nothing, Ship 1 (Just "W-1"), ListOrders (Just Sending)]
+
+readsReturnsAndAccounts :: Property
+readsReturnsAndAccounts =
+  map readCommand ["return 1 A 2", "return 1 A 2 W", "pay \"Ana Paz\" 0.01", "balance Ana", "customers", "limit Ana 0.00", "limit \"none\" none"]
+    === map Just
+      [ Return 1 "A" 2 "MAIN", Return 1 "A" 2 "W", Pay "Ana Paz" (Money 1), ShowBalance "Ana", ListCustomers, SetLimit "Ana" (Just (Money 0))
+      , SetLimit "none" Nothing
+      ]
+
+readsKilosAndWaiting :: Property
+readsKilosAndWaiting =
+  map readCommand ["product A kg 1.00 kg", "product A x 1.00 5% kg", "add 1 A 2.5", "move A 0.125 V W", "bulk A 1.50 1.00", "orders waiting"]
+    === map Just
+      [ SetProduct "A" Terms {name = "kg", price = Money 100, tax = Percent 0, measure = ByKilo}
+      , SetProduct "A" Terms {name = "x", price = Money 100, tax = Percent 5, measure = ByKilo}
+      , Add 1 "A" (Quantity 2500), Move "A" (Quantity 125) "V" "W", SetBulk "A" (Quantity 1500) (Money 100), ListOrders (Just Waiting)
+      ]
+
+readsNames :: Property
+readsNames =
+  map readCommand ["order Ana", "order \"Ana Paz\"", "order \" \"", "order 7", "order #1", "order \"#\""]
+    === map (Just . NewOrder) ["Ana", "Ana Paz", " ", "7", "#1", "#"]
+
+refusesBadCommands :: Property
+refusesBadCommands = [line | line <- bad, readCommand line /= Nothing] === []
+  where
+    bad =
+      [ "sell", "Stock", "stock now", "\"stock\"", "product A B", "product A B 0.00", "product A B 1.00 C", "product A \"B\"1.00"
+      , "product a B 1.00", "product 1A B 1.00", "product -A B 1.00", "product A_B B 1.00", "product \"A\" B 1.00", "product A B \"1.00\""
+      , "receive A 0", "receive A 01", "receive A 1000000", "receive A -1", "receive A \"1\"", "receive A 1.0000", "receive A 0.0", "receive A 1.", "return 1 A .5", "add 1.0 A 1", "show 1.5", "bulk A 0.000 1.00", "receive A"
+      , "order", "order Ana Paz", "order \"\"", "order \"Ana", "order Ana\"", "order A\"n\"a", "order \"A\"\"B\"", "order \"A\"B"
+      , "place", "place 0", "place 1 2", "ship x", "show 0001", "orders open", "orders Placed", "orders \"placed\"", "orders placed 1"
+      , "product A B 1.00 21", "product A B 1.00 101%", "product A B 1.00 \"1%\"", "product A B 1.00 1% 2%", "product A B 0.00 1%"
+      , "product A B kg", "product A B 1.00 kg 1%", "product A B 1.00 1% KG", "product A B 1.00 kg kg", "product A B 1.00 1% \"kg\"", "product A B 1.00 \"kg\"", "product A B 1.00 1% kg x"
+      , "bulk A 1", "bulk A 0 1.00", "bulk A 1 0.00", "bulk A 1 1.00 2", "bulk a 1 1.00"
+      , "code", "code C", "code c 1%", "code none 1%", "code C 0%", "code C 0.00", "code C 101%", "code C 5", "code C 1% a", "code C 1% \"A\""
+      , "use 1", "use 1 c", "use 0 C", "use 1 None", "use 1 \"none\"", "use 1 C D"
+      , "warehouse", "warehouse w", "warehouse \"W\"", "warehouse W X", "receive A 1 w", "receive A 1 \"W\"", "receive A 1 W X", "receive A W 1"
+      , "move A 1 W", "move A 0 W X", "move A 1 w X", "move A 1 W x", "move A 1 W X Y", "move A 1 W \"X\"", "ship 1 w", "ship 1 \"W\"", "ship 1 W X"
+      , "return 1 A", "return 1 A 0", "return 0 A 1", "return 1 a 1", "return 1 A 1 w", "return 1 A 1 \"W\"", "return 1 A 1 W X"
+      , "pay Ana", "pay Ana 0.00", "pay Ana 1", "pay Ana \"1.00\"", "pay Ana Paz 1.00", "pay Ana none", "balance", "balance Ana Paz", "balance \"\""
+      , "customers Ana", "limit Ana", "limit Ana None", "limit Ana \"none\"", "limit Ana 1", "limit Ana 1.00 none"
+      ]
+
+leavesOutNothings :: Property
+leavesOutNothings = map isNothing ["", "   ", "# stock", "  #stock", "stock", "stock # all"] === [True, True, True, True, False, False]

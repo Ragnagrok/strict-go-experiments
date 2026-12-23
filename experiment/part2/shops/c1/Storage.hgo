@@ -1,0 +1,57 @@
+-- How much of a product there is in each warehouse, and how much of that is reserved.
+module Storage (Held (..), Storage, allot, arrive, at, empty, free, leave, move, release, reserve, total) where
+
+import Data.List (find)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Quantity (Quantity)
+import Spend (spend)
+
+-- Of the count there is, some are reserved: never more than the count.
+data Held = Held {count :: Quantity, reserved :: Quantity}
+  deriving (Eq, Show)
+
+-- By the name of the warehouse. One that is not here has none.
+type Storage = Map String Held
+
+empty :: Storage
+empty = Map.empty
+
+at :: String -> Storage -> Held
+at w storage = fromMaybe (Held {count = 0, reserved = 0}) (Map.lookup w storage)
+
+free :: Held -> Quantity
+free held = held.count - held.reserved
+
+-- That of all the warehouses together.
+total :: Storage -> Held
+total storage = Held {count = sum (map (.count) helds), reserved = sum (map (.reserved) helds)}
+  where
+    helds = Map.elems storage
+
+-- How much to take from each of these warehouses, in their order, for a quantity: all from the first that has it whole, or
+-- what each has until there is enough. Nothing if there is not enough in all of them.
+allot :: [String] -> Quantity -> Storage -> Maybe [(String, Quantity)]
+allot warehouses q storage = case find (\(_, most) -> most >= q) frees of
+  Just (w, _) -> Just [(w, q)]
+  Nothing
+    | sum (map snd frees) < q -> Nothing
+    | otherwise -> Just (filter (\(_, n) -> n > 0) (zip warehouses (spend q (map snd frees))))
+  where
+    frees = [(w, free (at w storage)) | w <- warehouses]
+
+arrive, reserve, release, leave :: String -> Quantity -> Storage -> Storage
+arrive w q = change w q 0
+reserve w q = change w 0 q
+release w q = change w 0 (negate q)
+leave w q = change w (negate q) (negate q)
+
+-- From a warehouse to another, which may be the same.
+move :: Quantity -> String -> String -> Storage -> Storage
+move q from to storage = arrive to q (arrive from (negate q) storage)
+
+-- So much more in the warehouse, and so much more reserved.
+change :: String -> Quantity -> Quantity -> Storage -> Storage
+change w more moreReserved storage = Map.insert w (Held {count = held.count + more, reserved = held.reserved + moreReserved}) storage
+  where
+    held = at w storage

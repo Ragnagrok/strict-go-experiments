@@ -1,0 +1,31 @@
+module QuantityTest (readsQuantities, refusesOtherQuantities, writesQuantities, allowsOnlyWholeUnits, costRoundsHalvesUp, quantitiesComeBack) where
+
+import qualified Data.String as S
+import Quantity
+import Test.QuickCheck
+
+readsQuantities :: Property
+readsQuantities =
+  map readQuantity ["3", "2.5", "0.125", "1.50", "0.001", "100", "999999.999", "2.000"]
+    === map Just [3000, 2500, 125, 1500, 1, 100000, 999999999, 2000]
+
+refusesOtherQuantities :: Property
+refusesOtherQuantities = [(s, readQuantity s) | s <- wrong] === [(s, Nothing) | s <- wrong]
+  where
+    wrong = ["", "0", "0.0", "0.000", "00.5", "01", "01.5", ".5", "2.", ".", "1.2345", "1000000", "1000000.5", "1.2.3", "-1", "+1", "1,5", "1.x", "1.-5", "1e3", "١", "1.٢"]
+
+writesQuantities :: Property
+writesQuantities =
+  (map (showQuantity Kilo) [2500, 3000, 125, 0, 10050, 100000], map (showQuantity Each) [0, 3000, 100000])
+    === (["2.5 kg", "3 kg", "0.125 kg", "0 kg", "10.05 kg", "100 kg"], ["0", "3", "100"])
+
+allowsOnlyWholeUnits :: Property
+allowsOnlyWholeUnits = [allows unit q | unit <- [Each, Kilo], q <- [1000, 1500, 1]] === [True, False, False, True, True, True]
+
+costRoundsHalvesUp :: Property
+costRoundsHalvesUp = [costOf 150 1250, costOf 1 500, costOf 1 499, costOf 200 2000, costOf 999999999 999999999] === [188, 1, 0, 400, 999999998000000]
+
+quantitiesComeBack :: Positive Int -> Positive Int -> Property
+quantitiesComeBack (Positive a) (Positive b) = readQuantity (S.takeWhile (/= ' ') (showQuantity Kilo q)) === Just q
+  where
+    q = mod (a * 997 + b) 999999999 + 1

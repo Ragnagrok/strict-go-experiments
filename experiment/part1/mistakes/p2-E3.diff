@@ -1,0 +1,12 @@
+diff -ru right/p2/internal/batch/batch.go p2-E3/internal/batch/batch.go
+--- right/p2/internal/batch/batch.go	2026-12-22 13:54:12.168562153 -0300
++++ p2-E3/internal/batch/batch.go	2026-12-22 14:04:25.402829524 -0300
+@@ -77,7 +77,7 @@
+ 	}
+ 
+ 	reports := make([]Report, len(paths))
+-	for range paths {
++	for range min(workers, len(paths)) {
+ 		r := <-results
+ 		reports[r.index] = r.report
+ 	}

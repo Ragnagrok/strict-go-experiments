@@ -1,0 +1,151 @@
+-- A line of the input, read into a command.
+module Command (Line (..), Command (..), State (..), readLine, stateName) where
+
+import Bill (Discount (..))
+import Data.List (find)
+import qualified Data.String as S
+import Money (readAmount, readPercent)
+import Quantity (Quantity, Unit (..), readQuantity)
+import Text.Read (readMaybe)
+
+data Line = Blank | Bad | Good Command
+  deriving (Eq, Show)
+
+data Command
+  = SetProduct String String Int Int Unit -- its price and its tax
+  | SetBulk String Quantity Int
+  | SetCode String Discount [String]
+  | NewWarehouse String
+  | Receive String Quantity (Maybe String) -- the warehouse, if it says one
+  | Move String Quantity String String -- from a warehouse, to another
+  | Stock
+  | NewOrder String
+  | Add Int String Quantity
+  | Remove Int String
+  | Use Int (Maybe String)
+  | Place Int
+  | Ship Int (Maybe String) -- only from a warehouse, if it says one
+  | Cancel Int
+  | Return Int String Quantity (Maybe String) -- to a warehouse, if it says one
+  | ShowOrder Int
+  | Orders (Maybe State)
+  | Pay String Int
+  | Balance String
+  | Customers
+  | Limit String (Maybe Int)
+  deriving (Eq, Show)
+
+-- The state of an order.
+data State = Draft | Waiting | Placed | Sending | Shipped | Cancelled
+  deriving (Eq, Show)
+
+stateName :: State -> String
+stateName = \case
+  Draft -> "draft"
+  Waiting -> "waiting"
+  Placed -> "placed"
+  Sending -> "sending"
+  Shipped -> "shipped"
+  Cancelled -> "cancelled"
+
+-- Only a name can go between quotes, so what a line has keeps whether it did.
+data Token = Bare String | Quoted String
+
+readLine :: String -> Line
+readLine line
+  | S.null text || S.isPrefixOf "#" text = Blank
+  | otherwise = maybe Bad Good (tokens text >>= command)
+  where
+    text = S.dropWhile (== ' ') line
+
+-- Nothing if there is a quote where it cannot be.
+tokens :: String -> Maybe [Token]
+tokens line = case S.uncons text of
+  Nothing -> Just []
+  Just ('"', rest) -> do
+    let (name, end) = S.break (== '"') rest
+    after <- S.stripPrefix "\"" end
+    if S.null name || not (S.null after || S.isPrefixOf " " after)
+      then Nothing
+      else (Quoted name :) <$> tokens after
+  Just _ -> do
+    let (word, after) = S.break (== ' ') text
+    if S.elem '"' word then Nothing else (Bare word :) <$> tokens after
+  where
+    text = S.dropWhile (== ' ') line
+
+command :: [Token] -> Maybe Command
+command = \case
+  [Bare "product", Bare s, n, Bare p] -> SetProduct <$> sku s <*> Just (name n) <*> price p <*> Just 0 <*> Just Each
+  [Bare "product", Bare s, n, Bare p, Bare "kg"] -> SetProduct <$> sku s <*> Just (name n) <*> price p <*> Just 0 <*> Just Kilo
+  [Bare "product", Bare s, n, Bare p, Bare t] -> SetProduct <$> sku s <*> Just (name n) <*> price p <*> readPercent t <*> Just Each
+  [Bare "product", Bare s, n, Bare p, Bare t, Bare "kg"] -> SetProduct <$> sku s <*> Just (name n) <*> price p <*> readPercent t <*> Just Kilo
+  [Bare "bulk", Bare s, Bare q, Bare p] -> SetBulk <$> sku s <*> readQuantity q <*> price p
+  Bare "code" : Bare c : Bare d : for -> SetCode <$> sku c <*> discount d <*> traverse bareSku for
+  [Bare "warehouse", Bare w] -> NewWarehouse <$> sku w
+  [Bare "receive", Bare s, Bare q] -> Receive <$> sku s <*> readQuantity q <*> Just Nothing
+  [Bare "receive", Bare s, Bare q, Bare w] -> Receive <$> sku s <*> readQuantity q <*> (Just <$> sku w)
+  [Bare "move", Bare s, Bare q, Bare from, Bare to] -> Move <$> sku s <*> readQuantity q <*> sku from <*> sku to
+  [Bare "stock"] -> Just Stock
+  [Bare "order", customer] -> Just (NewOrder (name customer))
+  [Bare "add", Bare o, Bare s, Bare q] -> Add <$> number o <*> sku s <*> readQuantity q
+  [Bare "remove", Bare o, Bare s] -> Remove <$> number o <*> sku s
+  [Bare "use", Bare o, Bare "none"] -> (\n -> Use n Nothing) <$> number o
+  [Bare "use", Bare o, Bare c] -> Use <$> number o <*> (Just <$> sku c)
+  [Bare "place", Bare o] -> Place <$> number o
+  [Bare "ship", Bare o] -> Ship <$> number o <*> Just Nothing
+  [Bare "ship", Bare o, Bare w] -> Ship <$> number o <*> (Just <$> sku w)
+  [Bare "cancel", Bare o] -> Cancel <$> number o
+  [Bare "return", Bare o, Bare s, Bare q] -> Return <$> number o <*> sku s <*> readQuantity q <*> Just Nothing
+  [Bare "return", Bare o, Bare s, Bare q, Bare w] -> Return <$> number o <*> sku s <*> readQuantity q <*> (Just <$> sku w)
+  [Bare "show", Bare o] -> ShowOrder <$> number o
+  [Bare "orders"] -> Just (Orders Nothing)
+  [Bare "orders", Bare s] -> Orders . Just <$> state s
+  [Bare "pay", customer, Bare a] -> Pay (name customer) <$> price a
+  [Bare "balance", customer] -> Just (Balance (name customer))
+  [Bare "customers"] -> Just Customers
+  [Bare "limit", customer, Bare "none"] -> Just (Limit (name customer) Nothing)
+  [Bare "limit", customer, Bare a] -> Limit (name customer) . Just <$> readAmount a
+  _ -> Nothing
+
+name :: Token -> String
+name = \case
+  Bare text -> text
+  Quoted text -> text
+
+-- A SKU, or a CODE or a warehouse, which are written as one is.
+sku :: String -> Maybe String
+sku s = case S.uncons s of
+  Just (c, rest) | capital c, S.all (\x -> capital x || digit x || x == '-') rest -> Just s
+  _ -> Nothing
+
+bareSku :: Token -> Maybe String
+bareSku = \case
+  Bare s -> sku s
+  Quoted _ -> Nothing
+
+-- An ORDER: one to six digits that do not start with 0.
+number :: String -> Maybe Int
+number s
+  | S.null s || S.length s > 6 || S.isPrefixOf "0" s || not (S.all digit s) = Nothing
+  | otherwise = readMaybe s
+
+-- An amount above 0.00.
+price :: String -> Maybe Int
+price s = readAmount s >>= positive
+
+discount :: String -> Maybe Discount
+discount s = case readPercent s of
+  Just percent -> Percent <$> positive percent
+  Nothing -> Amount <$> price s
+
+positive :: Int -> Maybe Int
+positive n = if n > 0 then Just n else Nothing
+
+state :: String -> Maybe State
+state s = find (\x -> stateName x == s) [Draft, Waiting, Placed, Sending, Shipped, Cancelled]
+
+-- Only those of ASCII.
+capital, digit :: Char -> Bool
+capital c = c >= 'A' && c <= 'Z'
+digit c = c >= '0' && c <= '9'

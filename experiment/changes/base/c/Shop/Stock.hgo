@@ -1,0 +1,103 @@
+-- What there is of a product in each warehouse, how much of it is reserved, and how it came to be there.
+module Shop.Stock
+  ( Stock
+  , Shelf (..)
+  , Movement (..)
+  , Reason (..)
+  , empty
+  , total
+  , free
+  , totalFree
+  , shelfOf
+  , history
+  , enter
+  , leave
+  , move
+  , allocate
+  , reserve
+  , release
+  ) where
+
+import Data.List (find)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Shop.Amounts
+import Shop.Names
+
+-- What is held only changes in enter, with a movement: so the movements always add up to it. The last one is the first here.
+data Stock = Stock {shelves :: Map Warehouse Shelf, movements :: [Movement]}
+  deriving (Eq, Show)
+
+-- The reserved is part of the held.
+data Shelf = Shelf {held :: Quantity, reserved :: Quantity}
+  deriving (Eq, Show)
+
+-- So much that came into a warehouse or, below zero, left it.
+data Movement = Movement {change :: Quantity, warehouse :: Warehouse, reason :: Reason}
+  deriving (Eq, Show)
+
+data Reason = ByReceive | ByArrive PurchaseId | ByMove | ByShip OrderId | ByReturn OrderId
+  deriving (Eq, Show)
+
+empty :: Stock
+empty = Stock {shelves = Map.empty, movements = []}
+
+-- In all the warehouses together.
+total :: Stock -> Shelf
+total stock = Shelf {held = sum (map (.held) shelves), reserved = sum (map (.reserved) shelves)}
+  where
+    shelves = Map.elems stock.shelves
+
+-- What is held and not reserved.
+free :: Shelf -> Quantity
+free shelf = shelf.held - shelf.reserved
+
+totalFree :: Stock -> Quantity
+totalFree stock = free (total stock)
+
+shelfOf :: Warehouse -> Stock -> Shelf
+shelfOf warehouse stock = Map.findWithDefault (Shelf {held = 0, reserved = 0}) warehouse stock.shelves
+
+-- From the first movement.
+history :: Stock -> [Movement]
+history stock = reverse stock.movements
+
+putShelf :: Warehouse -> Shelf -> Stock -> Stock
+putShelf warehouse shelf stock = stock {shelves = Map.insert warehouse shelf stock.shelves}
+
+-- So much more in a warehouse or, below zero, less.
+enter :: Reason -> Quantity -> Warehouse -> Stock -> Stock
+enter reason change warehouse stock =
+  (putShelf warehouse shelf {held = shelf.held + change} stock)
+    { movements = Movement {change, warehouse, reason} : stock.movements }
+  where
+    shelf = shelfOf warehouse stock
+
+-- What leaves was reserved.
+leave :: Reason -> Quantity -> Warehouse -> Stock -> Stock
+leave reason quantity warehouse = enter reason (negate quantity) warehouse . release quantity warehouse
+
+move :: Quantity -> Warehouse -> Warehouse -> Stock -> Stock
+move quantity from to = enter ByMove quantity to . enter ByMove (negate quantity) from
+
+reserve, release :: Quantity -> Warehouse -> Stock -> Stock
+reserve quantity warehouse stock = putShelf warehouse shelf {reserved = shelf.reserved + quantity} stock
+  where
+    shelf = shelfOf warehouse stock
+release quantity = reserve (negate quantity)
+
+-- Where to take this much from, or Nothing if there is not enough free: whole from the first of these warehouses that has
+-- it, or else what each has, in their order.
+allocate :: [Warehouse] -> Quantity -> Stock -> Maybe [(Warehouse, Quantity)]
+allocate warehouses quantity stock
+  | Just (warehouse, _) <- find ((>= quantity) . snd) available = Just [(warehouse, quantity)]
+  | sum (map snd available) < quantity = Nothing
+  | otherwise = Just (gather quantity available)
+  where
+    available = [(w, n) | w <- warehouses, let n = free (shelfOf w stock), n > 0]
+
+gather :: Quantity -> [(Warehouse, Quantity)] -> [(Warehouse, Quantity)]
+gather _ [] = []
+gather wanted ((warehouse, n) : rest)
+  | wanted <= n = [(warehouse, wanted)]
+  | otherwise = (warehouse, n) : gather (wanted - n) rest

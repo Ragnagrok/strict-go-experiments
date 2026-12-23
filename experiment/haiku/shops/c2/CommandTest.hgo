@@ -1,0 +1,133 @@
+-- How a line is read: blank and comment lines, quoted names, the forms of the commands, and the taxes, bulk prices and codes.
+module CommandTest (blankAndCommentLines, quotedNames, badForms, orderNumbers, taxesBulkAndCodes, warehouseForms, badWarehouseForms, kiloAndQuantityForms, badKiloAndQuantityForms) where
+
+import Command
+import Model (OrderState (..), Sale (..))
+import Pricing (Discount (..))
+import Test.QuickCheck
+
+blankAndCommentLines :: Property
+blankAndCommentLines = property (readInput "   " == Silent && readInput "" == Silent && readInput "  # stock" == Silent)
+
+quotedNames :: Property
+quotedNames =
+  property (readInput "product APPLE \"Blue pen\" 1.50" == Given (DefineProduct "APPLE" "Blue pen" 150 0 ByUnit)
+    && readInput "order Ana" == Given (NewOrder "Ana")
+    && readInput "  stock  " == Given ShowStock
+    && readInput "orders placed" == Given (ListOrders (Just Placed)))
+
+badForms :: Property
+badForms =
+  property (all ((== Malformed) . readInput)
+    [ "order \"\""
+    , "order a\"b"
+    , "show \"1\""
+    , "orders Placed"
+    , "product APPLE Pen 0.00"
+    , "product APPLE Pen 1.5"
+    , "product APPLE Pen 01.00"
+    , "product APPLE Pen 1.00 10"
+    , "product APPLE Pen 1.00 101%"
+    , "product APPLE Pen 1.00 010%"
+    , "product APPLE Pen 1.00 5.0%"
+    , "product APPLE Pen 1.00 %"
+    , "product APPLE Pen 1.00 \"10%\""
+    , "receive APPLE 0"
+    , "receive APPLE 1234567"
+    , "order \"Ana\"x"
+    , "bulk APPLE 10 0.00"
+    , "bulk APPLE 0 1.00"
+    , "bulk apple 10 1.00"
+    , "code SPRING 0%"
+    , "code SPRING 101%"
+    , "code SPRING 0.00"
+    , "code spring 10%"
+    , "code SPRING 10"
+    , "code SPRING 10% apple"
+    , "code SPRING 10% \"PEN\""
+    , "use 1 spring"
+    , "use 0 SPRING"
+    , "use 1 \"none\""
+    , "use 1"
+    ])
+
+-- Order numbers of up to six digits, without a leading zero, read as themselves.
+orderNumbers :: Positive Int -> Property
+orderNumbers (Positive n) = n < 1000000 ==> readInput ("place " ++ show n) === Given (PlaceOrder (toInteger n))
+
+-- The forms of the tax, the bulk price, the code and its discount, and of the use of a code.
+taxesBulkAndCodes :: Property
+taxesBulkAndCodes =
+  property (readInput "product APPLE Apple 1.00 10%" == Given (DefineProduct "APPLE" "Apple" 100 10 ByUnit)
+    && readInput "product APPLE Apple 1.00 0%" == Given (DefineProduct "APPLE" "Apple" 100 0 ByUnit)
+    && readInput "product APPLE Apple 1.00 100%" == Given (DefineProduct "APPLE" "Apple" 100 100 ByUnit)
+    && readInput "bulk APPLE 10 1.25" == Given (DefineBulk "APPLE" 10000 125)
+    && readInput "code SPRING 10%" == Given (DefineCode "SPRING" (ByPercent 10) Nothing)
+    && readInput "code SPRING 1.70 APPLE PEN" == Given (DefineCode "SPRING" (ByAmount 170) (Just ["APPLE", "PEN"]))
+    && readInput "code SPRING 100% APPLE" == Given (DefineCode "SPRING" (ByPercent 100) (Just ["APPLE"]))
+    && readInput "use 1 SPRING" == Given (UseCode 1 (Just "SPRING"))
+    && readInput "use 1 none" == Given (UseCode 1 Nothing))
+
+-- The forms of the warehouses: making one, receiving at one (or MAIN), moving, shipping from one (or all), and sending orders.
+warehouseForms :: Property
+warehouseForms =
+  property (readInput "warehouse SOUTH" == Given (NewWarehouse "SOUTH")
+    && readInput "receive APPLE 3" == Given (Receive "APPLE" 3000 Nothing)
+    && readInput "receive APPLE 3 SOUTH" == Given (Receive "APPLE" 3000 (Just "SOUTH"))
+    && readInput "move APPLE 2 MAIN SOUTH" == Given (Move "APPLE" 2000 "MAIN" "SOUTH")
+    && readInput "ship 1" == Given (ShipOrder 1 Nothing)
+    && readInput "ship 1 SOUTH" == Given (ShipOrder 1 (Just "SOUTH"))
+    && readInput "orders sending" == Given (ListOrders (Just Sending)))
+
+badWarehouseForms :: Property
+badWarehouseForms =
+  property (all ((== Malformed) . readInput)
+    [ "warehouse"
+    , "warehouse south"
+    , "warehouse \"SOUTH\""
+    , "warehouse SOUTH EAST"
+    , "receive APPLE 3 \"SOUTH\""
+    , "receive APPLE 3 SOUTH EAST"
+    , "move APPLE 2 MAIN"
+    , "move APPLE 2 MAIN SOUTH EAST"
+    , "move APPLE 0 MAIN SOUTH"
+    , "ship 1 \"SOUTH\""
+    , "ship 1 south"
+    , "ship 1 SOUTH EAST"
+    ])
+
+-- The forms of a product sold by the kilo, and of a QTY with decimals, in the commands that take one.
+kiloAndQuantityForms :: Property
+kiloAndQuantityForms =
+  property (readInput "product APPLE Apple 1.00 kg" == Given (DefineProduct "APPLE" "Apple" 100 0 ByKilo)
+    && readInput "product APPLE Apple 1.00 10% kg" == Given (DefineProduct "APPLE" "Apple" 100 10 ByKilo)
+    && readInput "product APPLE Apple 1.00 10%" == Given (DefineProduct "APPLE" "Apple" 100 10 ByUnit)
+    && readInput "bulk APPLE 2.5 1.00" == Given (DefineBulk "APPLE" 2500 100)
+    && readInput "receive APPLE 0.125" == Given (Receive "APPLE" 125 Nothing)
+    && readInput "receive APPLE 1.50 SOUTH" == Given (Receive "APPLE" 1500 (Just "SOUTH"))
+    && readInput "move APPLE 2.5 MAIN SOUTH" == Given (Move "APPLE" 2500 "MAIN" "SOUTH")
+    && readInput "add 1 APPLE 2.5" == Given (AddLine 1 "APPLE" 2500)
+    && readInput "return 1 APPLE 0.5 SOUTH" == Given (ReturnLine 1 "APPLE" 500 (Just "SOUTH"))
+    && readInput "orders waiting" == Given (ListOrders (Just Waiting)))
+
+badKiloAndQuantityForms :: Property
+badKiloAndQuantityForms =
+  property (all ((== Malformed) . readInput)
+    [ "product APPLE Apple 1.00 kg extra"
+    , "product APPLE Apple 1.00 kg 10%"
+    , "product APPLE Apple 1.00 10% 5%"
+    , "product APPLE Apple 1.00 KG"
+    , "receive APPLE 0"
+    , "receive APPLE 0.0"
+    , "receive APPLE 0.000"
+    , "receive APPLE .5"
+    , "receive APPLE 1."
+    , "receive APPLE 00.5"
+    , "receive APPLE 1.2345"
+    , "receive APPLE 1234567"
+    , "receive APPLE 1,5"
+    , "add 1 APPLE 01.5"
+    , "move APPLE 0.5 MAIN"
+    , "bulk APPLE 0 1.00"
+    , "bulk APPLE 0.000 1.00"
+    ])

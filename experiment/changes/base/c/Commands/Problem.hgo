@@ -1,0 +1,68 @@
+-- Why a command cannot be done.
+module Commands.Problem (Problem (..), say, errorLine) where
+
+import Shop.Amounts
+import Shop.Names
+import Shop.Order (Stage)
+import Shop.Purchase (Progress)
+
+data Problem
+  = BadCommand
+  | NotSaved
+  | NoProduct Sku
+  | NoWarehouse Warehouse
+  | NoOrder OrderId
+  | NoCode CodeName
+  | NoList ListName
+  | NoCustomer Customer
+  | NoSupplier Supplier
+  | NoPurchase PurchaseId
+  | WarehouseExists Warehouse
+  | SupplierExists Supplier
+  | SoldAs Sku Measure
+  | OrderIs OrderId Stage
+  | OrderIsEmpty OrderId
+  | OrderLacks OrderId Sku
+  | OrderHasReturns OrderId
+  | NothingIn OrderId Warehouse
+  | NotEnoughIn Sku Warehouse
+  | NotEnoughSent Sku
+  | OverLimit Customer Money Money -- what they would owe, and the limit
+  | PurchaseIs PurchaseId Progress
+  | OnlyLeft PurchaseId Measure Quantity
+  deriving (Eq, Show)
+
+say :: Problem -> String
+say = \case
+  BadCommand -> "bad command"
+  NotSaved -> "not saved"
+  NoProduct sku -> "no product " ++ sku.text
+  NoWarehouse warehouse -> "no warehouse " ++ warehouse.text
+  NoOrder n -> "no " ++ order n
+  NoCode code -> "no code " ++ code.text
+  NoList list -> "no list " ++ list.text
+  NoCustomer customer -> "no customer " ++ customer.text
+  NoSupplier supplier -> "no supplier " ++ supplier.text
+  NoPurchase n -> "no " ++ purchase n
+  WarehouseExists warehouse -> "warehouse " ++ warehouse.text ++ " exists"
+  SupplierExists supplier -> "supplier " ++ supplier.text ++ " exists"
+  SoldAs sku measure -> sku.text ++ " is sold by the " ++ case measure of
+    ByUnit -> "unit"
+    ByKilo -> "kilo"
+  OrderIs n stage -> order n ++ " is " ++ stateName stage
+  OrderIsEmpty n -> order n ++ " is empty"
+  OrderLacks n sku -> order n ++ " has no " ++ sku.text
+  OrderHasReturns n -> order n ++ " has returns"
+  NothingIn n warehouse -> order n ++ " has nothing in " ++ warehouse.text
+  NotEnoughIn sku warehouse -> "not enough " ++ sku.text ++ " in " ++ warehouse.text
+  NotEnoughSent sku -> "not enough " ++ sku.text ++ " was sent"
+  OverLimit customer debt limit -> customer.text ++ " would owe " ++ writeMoney debt ++ ", over " ++ writeMoney limit
+  PurchaseIs n progress -> purchase n ++ " is " ++ stateName progress
+  OnlyLeft n measure left -> purchase n ++ " has only " ++ writeQuantity measure left ++ " left"
+  where
+    order n = "order " ++ show n.number
+    purchase n = "purchase " ++ show n.number
+
+-- What a command that cannot be done writes.
+errorLine :: Problem -> String
+errorLine problem = "error: " ++ say problem

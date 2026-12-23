@@ -1,0 +1,52 @@
+-- The money of an order: rounding, bulk prices by quantity, and what a code and the taxes come to.
+module PricingTest (roundsHalfUp, bulkByQuantity, billAsInTheSpec, amountTakesInOrder, amountTakesWhatItCan, taxesOfEachRate, taxIsPerLine) where
+
+import qualified Data.Map as Map
+import qualified Data.Set as Set
+import Pricing
+import Test.QuickCheck
+
+roundsHalfUp :: Property
+roundsHalfUp =
+  property (percentOf 10 150 == 15 && percentOf 21 180 == 38 && percentOf 50 1 == 1 && percentOf 10 0 == 0)
+
+bulkByQuantity :: Property
+bulkByQuantity =
+  property (map (\q -> unitPrice 150 bulks q) [1000, 2000, 3000, 9000, 10000, 50000] == [150, 150, 400, 400, 125, 125]
+    && unitPrice 150 Map.empty 99000 == 150)
+  where
+    bulks = Map.fromList [(3000, 400), (10000, 125)]
+
+-- The example of the spec: a 10% code on everything, and two rates of tax.
+billAsInTheSpec :: Property
+billAsInTheSpec =
+  settle (Just (Deal "SPRING" (ByPercent 10) Nothing)) [Priced "APPLE" "Red apple" 125 10 12000, Priced "PEN" "Blue pen" 200 21 1000]
+    === Bill (Just ("SPRING", 170)) 1530 [(10, 135), (21, 38)] 1703
+
+-- An amount is taken from the lines it is for, in order: here the first line takes all of it.
+amountTakesInOrder :: Property
+amountTakesInOrder =
+  settle (Just (Deal "X" (ByAmount 150) Nothing)) [Priced "A" "a" 100 0 2000, Priced "B" "b" 50 0 1000]
+    === Bill (Just ("X", 150)) 100 [] 100
+
+-- An amount is taken only from the lines of its SKUs, and never more than they cost.
+amountTakesWhatItCan :: Positive Int -> Property
+amountTakesWhatItCan (Positive n) =
+  (bill.billCode) === Just ("TEN", min a 250) .&&. (bill.billTotal) === 550 - min a 250
+  where
+    a = toInteger n
+    bill = settle (Just (Deal "TEN" (ByAmount a) (Just (Set.fromList ["APPLE"])))) ls
+    ls = [Priced "APPLE" "A" 100 0 2000, Priced "PEN" "P" 300 0 1000, Priced "APPLE" "A" 50 0 1000]
+
+-- Each rate taxes the net of its own lines, from the lowest rate; a 0% rate is not listed; a line with no net is still taxed at 0.
+taxesOfEachRate :: Property
+taxesOfEachRate =
+  settle Nothing [Priced "A" "a" 1000 7 1000, Priced "B" "b" 1000 0 1000, Priced "C" "c" 1 21 1000]
+    === Bill Nothing 2001 [(7, 70), (21, 0)] 2071
+    .&&. settle (Just (Deal "ALL" (ByPercent 100) Nothing)) [Priced "A" "a" 1000 7 1000]
+    === Bill (Just ("ALL", 1000)) 0 [(7, 0)] 0
+
+-- The tax of each line is rounded on its own net, and a rate's tax is the sum of those: two lines of 0.05 at 10% are 0.02.
+taxIsPerLine :: Property
+taxIsPerLine =
+  settle Nothing [Priced "A" "a" 5 10 1000, Priced "B" "b" 5 10 1000] === Bill Nothing 10 [(10, 2)] 12

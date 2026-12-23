@@ -1,0 +1,12 @@
+diff -ru right/p1/Perform.hgo p1-A2/Perform.hgo
+--- right/p1/Perform.hgo	2026-12-22 13:50:57.371265806 -0300
++++ p1-A2/Perform.hgo	2026-12-22 14:05:19.581029254 -0300
+@@ -100,7 +100,7 @@
+     account <- findAccount shop customer
+     silently (putAccount customer account {paid = account.paid + money} shop)
+   SetLimit customer limit -> do
+-    account <- findAccount shop customer
++    let account = Map.lookup customer shop.accounts
+     silently (putAccount customer account {limit} shop)
+   ShowBalance customer -> do
+     account <- findAccount shop customer

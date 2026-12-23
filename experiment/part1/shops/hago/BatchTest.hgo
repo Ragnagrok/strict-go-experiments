@@ -1,0 +1,38 @@
+module BatchTest (runsTheExample, countsTogether, noFileCanBeRead) where
+
+import Batch
+import Test.QuickCheck
+
+-- Runs scripts from files of this directory: a name with nothing to write is a file that is not there.
+running :: [(String, Maybe String)] -> [String] -> Property
+running files expected = ioProperty (do
+  forM_ files (\(file, script) -> forM_ script (writeFile (path file)))
+  got <- runFiles (map (path . fst) files)
+  pure (got === expected))
+
+path :: String -> String
+path file = "testdata/" ++ file
+
+runsTheExample :: Property
+runsTheExample =
+  running
+    [("a.txt", Just "order Ana\n\nnothing\n# no\nplace 1 1\n"), ("no.txt", Nothing), ("b.txt", Just "order Bo\nplace 7")]
+    [ "testdata/a.txt: 3 commands, 2 errors"
+    , "testdata/no.txt: cannot be read"
+    , "testdata/b.txt: 2 commands, 1 errors"
+    , "2 bad command"
+    , "1 no order 7"
+    , "total 5 commands, 3 errors"
+    ]
+
+-- More scripts than run at once, each in its own shop.
+countsTogether :: Property
+countsTogether =
+  running
+    (replicate 40 ("many.txt", Just (unlines ("order Ana" : "show 2" : "show 1" : replicate 50 "receive A 1"))))
+    ( replicate 40 "testdata/many.txt: 53 commands, 51 errors"
+        ++ ["2000 no product A", "40 no order 2", "total 2120 commands, 2040 errors"]
+    )
+
+noFileCanBeRead :: Property
+noFileCanBeRead = running [("no.txt", Nothing)] ["testdata/no.txt: cannot be read", "total 0 commands, 0 errors"]

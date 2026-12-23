@@ -1,0 +1,125 @@
+-- All that a shop keeps. Its orders and its stock are changed here only, by putOrder and onStock, which keep up what
+-- follows from them: what each customer owes, and what there is more of for the orders that wait.
+module Shop.State
+  ( Shop (..)
+  , Product (..)
+  , Account (..)
+  , empty
+  , putProduct
+  , onStock
+  , putAccount
+  , newAccount
+  , putOrder
+  , billOf
+  ) where
+
+import qualified Data.Map as Map
+import Data.Map (Map)
+import qualified Data.Sequence as Seq
+import Data.Sequence (Seq)
+import qualified Data.Set as Set
+import Data.Set (Set)
+import Shop.Amounts
+import Shop.Billing
+import Shop.Names
+import Shop.Order
+import Shop.Purchase (Purchase)
+import qualified Shop.Stock as Stock
+import Shop.Stock (Stock)
+
+data Shop = Shop
+  { products :: Map Sku Product
+  , warehouses :: [Warehouse] -- in the order in which they were made
+  , codes :: Map CodeName Code
+  , lists :: Map ListName (Map Sku Money)
+  , orders :: Map OrderId Order
+  , queue :: Seq OrderId -- those that wait, from the first that began to
+  , freed :: Set Sku -- what there is more of free since the queue was last looked at
+  , accounts :: Map Customer Account
+  , suppliers :: Set Supplier
+  , purchases :: Map PurchaseId Purchase
+  }
+  deriving (Eq, Show)
+
+data Product = Product
+  { name :: String
+  , price :: Money
+  , rate :: Percent
+  , measure :: Measure
+  , bulk :: Map Quantity Money -- the price from each quantity on
+  , minimum :: Maybe Quantity
+  , cost :: Maybe Money -- that of the last purchase that arrived, if one did
+  , stock :: Stock
+  }
+  deriving (Eq, Show)
+
+-- Of who has an order. The balance is what they owe or, below zero, what the shop owes them.
+data Account = Account {balance :: Money, limit :: Maybe Money, list :: Maybe ListName}
+  deriving (Eq, Show)
+
+empty :: Shop
+empty = Shop
+  { products = Map.empty
+  , warehouses = [mainWarehouse]
+  , codes = Map.empty
+  , lists = Map.empty
+  , orders = Map.empty
+  , queue = Seq.empty
+  , freed = Set.empty
+  , accounts = Map.empty
+  , suppliers = Set.empty
+  , purchases = Map.empty
+  }
+
+putProduct :: Sku -> Product -> Shop -> Shop
+putProduct sku p shop = shop {products = Map.insert sku p shop.products}
+
+onStock :: Sku -> (Stock -> Stock) -> Shop -> Shop
+onStock sku f shop = case Map.lookup sku shop.products of
+  Nothing -> shop
+  Just p
+    | Stock.totalFree stock > Stock.totalFree p.stock -> after {freed = Set.insert sku shop.freed}
+    | otherwise -> after
+    where
+      stock = f p.stock
+      after = putProduct sku p {stock} shop
+
+putAccount :: Customer -> Account -> Shop -> Shop
+putAccount customer account shop = shop {accounts = Map.insert customer account shop.accounts}
+
+newAccount :: Account
+newAccount = Account {balance = 0, limit = Nothing, list = Nothing}
+
+-- The order as it is now, whose customer has an account.
+putOrder :: OrderId -> Order -> Shop -> Shop
+putOrder n order shop = shop
+  { orders = Map.insert n order shop.orders
+  , accounts = Map.adjust (\account -> account {balance = account.balance + charged order - before}) order.customer shop.accounts
+  }
+  where
+    before = maybe 0 charged (Map.lookup n shop.orders)
+
+-- The bill that an order has, or that it would have today if it is a draft.
+billOf :: Shop -> Order -> Bill
+billOf shop order = case order.phase of
+  Writing basket -> priced shop order.customer basket
+  Queued bill -> bill
+  Active bill _ -> bill
+  Ended bill -> bill
+
+priced :: Shop -> Customer -> Basket -> Bill
+priced shop customer basket =
+  charge
+    (basket.code >>= \code -> Map.lookup code shop.codes)
+    [itemOf listed sku quantity p | (sku, quantity) <- basket.wanted, Just p <- [Map.lookup sku shop.products]]
+  where
+    listed = fromMaybe Map.empty (Map.lookup customer shop.accounts >>= (.list) >>= \name -> Map.lookup name shop.lists)
+
+itemOf :: Map Sku Money -> Sku -> Quantity -> Product -> Item
+itemOf listed sku quantity p = Item {sku, name = p.name, measure = p.measure, quantity, price, rate = p.rate}
+  where
+    price = case (Map.lookup sku listed, snd <$> Map.lookupLE quantity p.bulk) of
+      (Just own, Just many) -> min own many
+      (Just own, Nothing) -> own
+      (Nothing, Just many) -> many
+      (Nothing, Nothing) -> p.price

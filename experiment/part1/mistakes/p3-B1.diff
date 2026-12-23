@@ -1,0 +1,22 @@
+diff -ru right/p3/internal/shop/customer.go p3-B1/internal/shop/customer.go
+--- right/p3/internal/shop/customer.go	2026-12-22 13:50:39.028556884 -0300
++++ p3-B1/internal/shop/customer.go	2026-12-22 14:04:04.913234381 -0300
+@@ -25,15 +25,15 @@
+ // owed is what is owed for an order, whatever has been paid.
+ func (o *order) owed() Money {
+ 	switch o.state {
+-	case Waiting, Placed, Sending, Shipped:
++	case Placed, Sending, Shipped:
+ 		owed := o.fixed.bill(o.lines).Total
+ 		for _, l := range o.lines {
+ 			owed -= l.refunded
+ 		}
+ 		return owed
+-	case Draft, Cancelled:
++	default:
++		return 0
+ 	}
+-	return 0
+ }
+ 
+ // checkLimit is an error if the customer may not owe this much more.

@@ -1,0 +1,47 @@
+diff -ru right/p1/Batch.hgo p1-E1/Batch.hgo
+--- right/p1/Batch.hgo	2026-12-22 13:50:50.041888579 -0300
++++ p1-E1/Batch.hgo	2026-12-22 14:05:19.581536981 -0300
+@@ -1,10 +1,10 @@
+ -- Several scripts at the same time, each in a shop of its own, with their errors counted together.
+ module Batch (Outcome (..), runFiles, summary) where
+ 
+-import Control.Concurrent
+ import Control.Concurrent.Async
+ import Control.Concurrent.Channel
+ import Control.Exception (bracket_)
++import Data.IORef
+ import Data.List (sortOn)
+ import qualified Data.Map as Map
+ import Data.Map (Map)
+@@ -25,17 +25,17 @@
+ -- Runs the script of each file, and gives the lines to write. The channel has room for those that may run at once.
+ runFiles :: [String] -> IO [String]
+ runFiles files = do
+-  tally <- newMVar Map.empty
++  tally <- newIORef Map.empty
+   running <- newChannel atOnce
+   outcomes <- forConcurrently files (\file -> bracket_ (send running ()) (receive running) (runFile tally file))
+-  summary (zip files outcomes) <$> readMVar tally
++  summary (zip files outcomes) <$> readIORef tally
+ 
+-runFile :: MVar Tally -> String -> IO Outcome
++runFile :: IORef Tally -> String -> IO Outcome
+ runFile tally file = readFile file >>= \case
+   Left _ -> pure Unreadable
+   Right script -> runScript tally script
+ 
+-runScript :: MVar Tally -> String -> IO Outcome
++runScript :: IORef Tally -> String -> IO Outcome
+ runScript tally script = do
+   var shop = Shop.empty
+   var commands = 0
+@@ -45,7 +45,8 @@
+     case obey shop line of
+       Left problem -> do
+         errors := errors + 1
+-        modifyMVar_ tally (pure . Map.insertWith (+) (say problem) 1)
++        counts <- readIORef tally
++        writeIORef tally (Map.insertWith (+) (say problem) 1 counts)
+       Right (after, _) -> shop := after
+   pure (Ran {commands, errors})
+ 

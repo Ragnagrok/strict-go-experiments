@@ -1,0 +1,41 @@
+diff -ru right/p2/internal/shop/ordering.go p2-D4/internal/shop/ordering.go
+--- right/p2/internal/shop/ordering.go	2026-12-22 13:53:32.530406657 -0300
++++ p2-D4/internal/shop/ordering.go	2026-12-22 14:04:25.402726626 -0300
+@@ -150,22 +150,27 @@
+ // placeWaiting places the orders that wait and can now be placed, and gives their numbers.
+ func (s *Shop) placeWaiting() []OrderNumber {
+ 	var placed []OrderNumber
+-	var waiting []*order
+-	for _, o := range s.waiting {
+-		a, err := o.agreement(Waiting)
+-		if err != nil {
+-			continue // it was cancelled
+-		}
+-		if _, ok := s.reserve(a); ok {
++	for i := 0; i < len(s.waiting); i++ {
++		if o := s.waiting[i]; s.placeIfEnough(o) {
+ 			placed = append(placed, o.number)
+-		} else {
+-			waiting = append(waiting, o)
+ 		}
+ 	}
+-	s.waiting = waiting
+ 	return placed
+ }
+ 
++// placeIfEnough places an order that waits, which then waits no more, if there is enough for it.
++func (s *Shop) placeIfEnough(o *order) bool {
++	a, err := o.agreement(Waiting)
++	if err != nil {
++		return false // it was cancelled
++	}
++	if _, ok := s.reserve(a); !ok {
++		return false
++	}
++	s.waiting = slices.DeleteFunc(s.waiting, func(other *order) bool { return other == o })
++	return true
++}
++
+ // Cancel ends an order, or what of it has not left. It gives the orders that waited and are now placed.
+ func (s *Shop) Cancel(n OrderNumber) ([]OrderNumber, error) {
+ 	o, err := s.order(n)

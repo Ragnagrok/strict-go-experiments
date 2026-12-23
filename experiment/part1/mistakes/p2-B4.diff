@@ -1,0 +1,21 @@
+diff -ru right/p2/internal/shop/ordering.go p2-B4/internal/shop/ordering.go
+--- right/p2/internal/shop/ordering.go	2026-12-22 13:53:32.530406657 -0300
++++ p2-B4/internal/shop/ordering.go	2026-12-22 14:04:25.402233682 -0300
+@@ -201,7 +201,7 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	a, err := o.agreement(Placed, Sending)
++	a, err := o.agreement(Placed)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -224,7 +224,7 @@
+ 	if err := s.warehouse(w); err != nil {
+ 		return none, err
+ 	}
+-	a, err := o.agreement(Placed, Sending)
++	a, err := o.agreement(Placed)
+ 	if err != nil {
+ 		return none, err
+ 	}

@@ -1,0 +1,34 @@
+diff -ru right/p3/internal/script/commands.go p3-A2/internal/script/commands.go
+--- right/p3/internal/script/commands.go	2026-12-22 13:50:39.032850861 -0300
++++ p3-A2/internal/script/commands.go	2026-12-22 14:04:04.913084375 -0300
+@@ -211,7 +211,10 @@
+ 	if !a.skip("none") {
+ 		limit = new(a.amount())
+ 	}
+-	return silent(func(s *shop.Shop) error { return s.SetLimit(customer, limit) })
++	return func(s *shop.Shop) ([]string, error) {
++		s.SetLimit(customer, limit)
++		return nil, nil
++	}
+ }
+ 
+ func readBalance(a *args) action {
+diff -ru right/p3/internal/shop/customer.go p3-A2/internal/shop/customer.go
+--- right/p3/internal/shop/customer.go	2026-12-22 13:50:39.028556884 -0300
++++ p3-A2/internal/shop/customer.go	2026-12-22 14:04:04.913064535 -0300
+@@ -58,13 +58,9 @@
+ }
+ 
+ // SetLimit sets the most that a customer may owe; nil is no limit.
+-func (s *Shop) SetLimit(name string, limit *Money) error {
+-	c, err := s.customer(name)
+-	if err != nil {
+-		return err
+-	}
++func (s *Shop) SetLimit(name string, limit *Money) {
++	c := s.customers[name]
+ 	c.limit = limit
+-	return nil
+ }
+ 
+ // Balance is the account of a customer.

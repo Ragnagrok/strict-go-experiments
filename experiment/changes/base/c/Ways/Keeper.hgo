@@ -1,0 +1,57 @@
+-- One shop for many at once: each script runs whole, with none of another in between, and what is asked sees all that was
+-- answered before.
+module Ways.Keeper (Keeper, open, runScript, ask, untilSettled, stats) where
+
+import Commands.Command (Question)
+import Commands.Perform (answer)
+import Commands.Problem
+import Control.Concurrent
+import qualified Data.Map as Map
+import Shop.Names
+import Shop.Order
+import qualified Shop.State as Shop
+import Shop.State (Shop)
+import qualified Ways.Journal as Journal
+import Ways.Script
+import qualified Ways.Tally as Tally
+import Ways.Tally (Tally (..))
+
+data Keeper = Keeper {save :: String -> IO Bool, now :: MVar Now}
+
+-- What there is between two scripts. The next one fills over, for those that wait for a change.
+data Now = Now {shop :: Shop, requests :: Int, tally :: Tally, over :: MVar ()}
+
+-- An empty shop or, with a file, the one that its journal says; or why it cannot be.
+open :: Maybe String -> IO (Either String Keeper)
+open file = maybe (pure (Right Shop.empty)) Journal.restore file >>= \case
+  Left why -> pure (Left why)
+  Right shop -> do
+    over <- newEmptyMVar
+    now <- newMVar (Now {shop, requests = 0, tally = Tally.none, over})
+    pure (Right (Keeper {save = maybe keepNothing Journal.append file, now}))
+
+-- What a script writes. A client that goes away can only stop its thread where it waits, and nothing waits once the box is taken:
+-- so the shop never loses what the journal has.
+runScript :: Keeper -> String -> IO [String]
+runScript keeper script = modifyMVar keeper.now (\now -> do
+  done <- run keeper.save now.shop script
+  over <- newEmptyMVar
+  putMVar now.over ()
+  pure (Now {shop = done.shop, requests = now.requests + 1, tally = Tally.together now.tally done.tally, over}, done.written))
+
+ask :: Keeper -> Question -> IO (Either Problem [String])
+ask keeper question = answer question . (.shop) <$> readMVar keeper.now
+
+-- Waits until the order is not waiting: at once if it is not, or there is none.
+untilSettled :: Keeper -> OrderId -> IO ()
+untilSettled keeper n = do
+  now <- readMVar keeper.now
+  when ((stage <$> Map.lookup n now.shop.orders) == Just Waiting) (readMVar now.over *> untilSettled keeper n)
+
+stats :: Keeper -> IO [String]
+stats keeper = do
+  now <- readMVar keeper.now
+  pure
+    ( ["requests " ++ show now.requests, "commands " ++ show now.tally.commands, "errors " ++ show (Tally.errors now.tally)]
+        ++ Tally.errorLines now.tally
+    )

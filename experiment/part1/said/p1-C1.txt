@@ -1,0 +1,13 @@
+./Batch.hgo:34:40: in runFile: type mismatch: expected Either IOError String, got String
+   |
+34 | runFile tally file = readFile file >>= runScript tally
+   |                                        ^^^^^^^^^
+
+This is the right side of >>=:
+
+    (>>=) :: Monad m => m a -> (a -> m b) -> m b
+
+The whole types:
+
+    expected: Either IOError String -> IO _
+         got: String -> IO Outcome

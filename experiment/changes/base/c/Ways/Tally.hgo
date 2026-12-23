@@ -1,0 +1,31 @@
+-- How many commands ran, and how many times each error came.
+module Ways.Tally (Tally (..), none, count, together, errors, errorLines) where
+
+import Commands.Problem
+import Data.List (sortOn)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Data.Ord (Down (..))
+
+data Tally = Tally {commands :: Int, problems :: Map String Int}
+  deriving (Eq, Show)
+
+none :: Tally
+none = Tally {commands = 0, problems = Map.empty}
+
+-- One command more, with the error that it had, if any.
+count :: Maybe Problem -> Tally -> Tally
+count problem tally = Tally
+  { commands = tally.commands + 1
+  , problems = maybe tally.problems (\p -> Map.insertWith (+) (say p) 1 tally.problems) problem
+  }
+
+together :: Tally -> Tally -> Tally
+together a b = Tally {commands = a.commands + b.commands, problems = Map.unionWith (+) a.problems b.problems}
+
+errors :: Tally -> Int
+errors tally = sum (Map.elems tally.problems)
+
+-- A line for each different error, from the most frequent, and those that came as many times by their text.
+errorLines :: Tally -> [String]
+errorLines tally = [show times ++ " " ++ problem | (problem, times) <- sortOn (Down . snd) (Map.toList tally.problems)]

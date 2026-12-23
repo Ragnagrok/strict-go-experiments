@@ -1,0 +1,28 @@
+s2 | {"ok": 64, "of": 64, "by hand failed": 0} | check-ok | 1192 28474
+  ac6eaa97a1cb9bb61 {"seconds": 207, "think": 67, "write": 139, "tools": 1, "turns": 4, "out": 29063, "cost": 265857}
+s1 | {"ok": 64, "of": 64, "by hand failed": 0} | check-ok | 1210 29650
+  ac56d7447d21a3657 {"seconds": 225, "think": 76, "write": 140, "tools": 9, "turns": 5, "out": 29640, "cost": 278764}
+m1 | {"ok": 64, "of": 64, "by hand failed": 0} | check-ok | 1425 37833
+  a4b886bdf06052d5a {"seconds": 256, "think": 134, "write": 116, "tools": 6, "turns": 8, "out": 31135, "cost": 339243}
+  acd039c302f55f661 {"seconds": 76, "think": 19, "write": 55, "tools": 2, "turns": 4, "out": 9948, "cost": 141223}
+  a0617199042cc3309 {"seconds": 80, "think": 15, "write": 62, "tools": 2, "turns": 4, "out": 10592, "cost": 145474}
+  aa46a560a33fd66ee {"seconds": 80, "think": 16, "write": 62, "tools": 2, "turns": 4, "out": 10639, "cost": 146434}
+  ab9aab2b800988bea {"seconds": 74, "think": 16, "write": 56, "tools": 2, "turns": 4, "out": 9831, "cost": 141445}
+m2 | {"ok": 64, "of": 64, "by hand failed": 0} | check-ok | 1357 35325
+  a0a8ea65607ee48b6 {"seconds": 259, "think": 128, "write": 120, "tools": 12, "turns": 9, "out": 30304, "cost": 342289}
+  a801591a28cd027cf {"seconds": 71, "think": 17, "write": 53, "tools": 2, "turns": 4, "out": 9271, "cost": 136609}
+  a0d8cb18ce5ec0b23 {"seconds": 71, "think": 10, "write": 58, "tools": 2, "turns": 4, "out": 9682, "cost": 139625}
+  a22fd72c6dc2d053d {"seconds": 68, "think": 15, "write": 50, "tools": 3, "turns": 4, "out": 8823, "cost": 134347}
+  a0b7d6638b2023f28 {"seconds": 54, "think": 19, "write": 34, "tools": 1, "turns": 4, "out": 6616, "cost": 119439}
+f2 | {"ok": 64, "of": 64, "by hand failed": 0} | check-ok | 1424 42747
+  a76ef12ee3f06a7a8 {"seconds": 261, "think": 115, "write": 138, "tools": 8, "turns": 8, "out": 31911, "cost": 348037}
+  ac159d22d74fe2383 {"seconds": 83, "think": 22, "write": 61, "tools": 1, "turns": 4, "out": 11314, "cost": 150144}
+  a342bed62b1ed7cf8 {"seconds": 72, "think": 15, "write": 56, "tools": 1, "turns": 4, "out": 9992, "cost": 142245}
+  a9d48a997e9683d82 {"seconds": 69, "think": 19, "write": 50, "tools": 0, "turns": 4, "out": 9479, "cost": 138747}
+  aab04a438c62e9d43 {"seconds": 67, "think": 25, "write": 42, "tools": 0, "turns": 4, "out": 8909, "cost": 135538}
+f1 | {"ok": 64, "of": 64, "by hand failed": 0} | check-ok | 1444 44615
+  ab24234b63b14ae8f {"seconds": 364, "think": 155, "write": 118, "tools": 91, "turns": 12, "out": 32615, "cost": 415744}
+  a1d401635c7b69991 {"seconds": 95, "think": 28, "write": 65, "tools": 1, "turns": 4, "out": 12760, "cost": 160396}
+  ac78cdd73562b173a {"seconds": 81, "think": 9, "write": 71, "tools": 1, "turns": 4, "out": 11591, "cost": 156565}
+  af8a4639634c626ed {"seconds": 173, "think": 69, "write": 103, "tools": 1, "turns": 4, "out": 23897, "cost": 228337}
+  a12d4bf5ce23e166f {"seconds": 81, "think": 23, "write": 57, "tools": 1, "turns": 4, "out": 10824, "cost": 147579}

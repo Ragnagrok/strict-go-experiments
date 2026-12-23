@@ -1,0 +1,1 @@
+internal/batch/batch.go:78:26: [goroutine] a *tally is shared with the goroutine: send it through a channel, or give the goroutine a copy

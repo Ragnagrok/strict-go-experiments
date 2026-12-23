@@ -1,0 +1,197 @@
+-- Orders that wait: an order of which there is not enough is not placed until there is, and what each change does to them.
+module WaitingTest
+  ( waitsThenIsPlaced
+  , waitingKeepsItsPrices
+  , placesInTheOrderTheyWaited
+  , waitingCannotShipOrChange
+  , cancelOfAWaitingOrder
+  , waitingCountsAsOwed
+  , returnAndCancelLookAtWaiting
+  ) where
+
+import Shop
+import Test.QuickCheck
+
+-- An order that is short waits, and is placed by the receive that makes it whole; the order it is then is placed.
+waitsThenIsPlaced :: Property
+waitsThenIsPlaced =
+  run (unlines
+    [ "product PEN \"Blue pen\" 2.00"
+    , "order Ana"
+    , "add 1 PEN 2"
+    , "place 1"
+    , "show 1"
+    , "stock"
+    , "receive PEN 1"
+    , "receive PEN 1"
+    , "stock"
+    , "orders"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for PEN"
+    , "order 1 Ana: waiting"
+    , "  2 x PEN Blue pen 2.00 = 4.00"
+    , "total 4.00"
+    , "PEN 0"
+    , "order 1 placed"
+    , "PEN 2 (2 reserved)"
+    , "1 Ana placed 4.00"
+    ]
+
+-- A waiting order has the prices of the moment it waited, as a placed one does.
+waitingKeepsItsPrices :: Property
+waitingKeepsItsPrices =
+  run (unlines
+    [ "product PEN Pen 1.00"
+    , "order Ana"
+    , "add 1 PEN 2"
+    , "place 1"
+    , "product PEN \"Pen plus\" 3.00"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for PEN"
+    , "order 1 Ana: waiting"
+    , "  2 x PEN Pen 1.00 = 2.00"
+    , "total 2.00"
+    ]
+
+-- The waiting orders are looked at from the one that began to wait first: one that fits is placed, one that does not goes on.
+placesInTheOrderTheyWaited :: Property
+placesInTheOrderTheyWaited =
+  run (unlines
+    [ "product PEN Pen 1.00"
+    , "order Ana"
+    , "add 1 PEN 2"
+    , "place 1"
+    , "order Bo"
+    , "add 2 PEN 1"
+    , "place 2"
+    , "order Cy"
+    , "add 3 PEN 1"
+    , "place 3"
+    , "receive PEN 3"
+    , "orders"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for PEN"
+    , "order 2"
+    , "order 2 waits for PEN"
+    , "order 3"
+    , "order 3 waits for PEN"
+    , "order 1 placed"
+    , "order 2 placed"
+    , "1 Ana placed 2.00"
+    , "2 Bo placed 1.00"
+    , "3 Cy waiting 1.00"
+    ]
+
+-- A waiting order cannot be shipped, placed or changed, and says so by its state.
+waitingCannotShipOrChange :: Property
+waitingCannotShipOrChange =
+  run (unlines
+    [ "product PEN Pen 1.00"
+    , "order Ana"
+    , "add 1 PEN 1"
+    , "place 1"
+    , "ship 1"
+    , "place 1"
+    , "add 1 PEN 1"
+    , "remove 1 PEN"
+    , "use 1 none"
+    , "orders waiting"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for PEN"
+    , "error: order 1 is waiting"
+    , "error: order 1 is waiting"
+    , "error: order 1 is waiting"
+    , "error: order 1 is waiting"
+    , "error: order 1 is waiting"
+    , "1 Ana waiting 1.00"
+    ]
+
+-- A waiting order is cancelled, reserves nothing, and is no longer waited for.
+cancelOfAWaitingOrder :: Property
+cancelOfAWaitingOrder =
+  run (unlines
+    [ "product PEN Pen 1.00"
+    , "order Ana"
+    , "add 1 PEN 1"
+    , "place 1"
+    , "cancel 1"
+    , "orders"
+    , "orders waiting"
+    , "receive PEN 1"
+    , "stock"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for PEN"
+    , "1 Ana cancelled 1.00"
+    , "PEN 1"
+    ]
+
+-- What a customer owes includes an order that waits, and a limit counts it.
+waitingCountsAsOwed :: Property
+waitingCountsAsOwed =
+  run (unlines
+    [ "product PEN Pen 1.00"
+    , "order Ana"
+    , "add 1 PEN 2"
+    , "place 1"
+    , "balance Ana"
+    , "order Ana"
+    , "add 2 PEN 1"
+    , "limit Ana 2.50"
+    , "place 2"
+    , "limit Ana 3.00"
+    , "place 2"
+    , "balance Ana"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 waits for PEN"
+    , "Ana owes 2.00"
+    , "order 2"
+    , "error: Ana would owe 3.00, over 2.50"
+    , "order 2 waits for PEN"
+    , "Ana owes 3.00"
+    ]
+
+-- A return, or a cancel, is what lets a waiting order be placed, after what it writes.
+returnAndCancelLookAtWaiting :: Property
+returnAndCancelLookAtWaiting =
+  run (unlines
+    [ "product PEN Pen 1.00"
+    , "receive PEN 1"
+    , "order Ana"
+    , "add 1 PEN 1"
+    , "place 1"
+    , "ship 1"
+    , "order Bo"
+    , "add 2 PEN 1"
+    , "place 2"
+    , "return 1 PEN 1"
+    , "order Cy"
+    , "add 3 PEN 1"
+    , "place 3"
+    , "cancel 3"
+    , "cancel 2"
+    , "cancel 3"
+    ])
+  === unlines
+    [ "order 1"
+    , "parcel 1 from MAIN: 1 PEN"
+    , "order 2"
+    , "order 2 waits for PEN"
+    , "refund 1.00"
+    , "order 2 placed"
+    , "order 3"
+    , "order 3 waits for PEN"
+    , "error: order 3 is cancelled"
+    ]

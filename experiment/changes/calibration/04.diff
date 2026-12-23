@@ -1,0 +1,200 @@
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/command.go new/internal/script/command.go
+--- base/a/internal/script/command.go	2026-12-22 17:33:02.051395293 -0300
++++ new/internal/script/command.go	2026-12-22 17:50:31.091879957 -0300
+@@ -66,6 +66,8 @@
+ 	"remove": readRemove,
+ 	"use":    readUse,
+ 	"place":  readPlace,
++	"hold":   readHold,
++	"resume": readResume,
+ 	"ship":   readShip,
+ 	"cancel": readCancel,
+ 	"return": readReturn,
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/hold_test.go new/internal/script/hold_test.go
+--- base/a/internal/script/hold_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/script/hold_test.go	2026-12-22 17:50:45.089407368 -0300
+@@ -0,0 +1,54 @@
++package script
++
++import (
++	"strings"
++	"testing"
++)
++
++// A held order is placed for all the rest: it keeps its stock and is owed. What
++// sends it, or changes it, answers that it is held, until it is resumed.
++func TestHold(t *testing.T) {
++	for _, c := range []struct{ name, input, want string }{
++		{"errors", "order Ana\nhold 1\nresume 1\nhold 9\nresume 9\nhold\nhold x\n",
++			"order 1\nerror: order 1 is draft\nerror: order 1 is draft\nerror: no order 9\nerror: no order 9\nerror: bad command\nerror: bad command\n"},
++		{"a held order is put aside and resumed", "product PEN Pen 2.00\nreceive PEN 5\norder Ana\nadd 1 PEN 2\nplace 1\nhold 1\nhold 1\nresume 1\nresume 1\nhold 1\n",
++			"order 1\nerror: order 1 is held\nerror: order 1 is placed\n"},
++		{"what a held order answers", "product PEN Pen 2.00\nreceive PEN 5\norder Ana\nadd 1 PEN 2\nplace 1\nhold 1\n" +
++			"show 1\norders\norders held\norders placed\nstock\nbalance Ana\nadd 1 PEN 1\nremove 1 PEN\nuse 1 none\nplace 1\n" +
++			"ship 1\nship 1 MAIN\nreturn 1 PEN 1\ncancel 1\nstock\norders\n",
++			"order 1\n" +
++				"order 1 Ana: held\n  2 x PEN Pen 2.00 = 4.00\ntotal 4.00\n" +
++				"1 Ana held 4.00\n" +
++				"1 Ana held 4.00\n" +
++				"PEN 5 (2 reserved)\n" +
++				"Ana owes 4.00\n" +
++				"error: order 1 is held\n" +
++				"error: order 1 is held\n" +
++				"error: order 1 is held\n" +
++				"error: order 1 is held\n" +
++				"error: order 1 is held\n" +
++				"error: order 1 is held\n" +
++				"error: order 1 is held\n" +
++				"PEN 5\n" +
++				"1 Ana cancelled 4.00\n"},
++		{"waiting is not held", "product PEN Pen 2.00\norder Bo\nadd 1 PEN 1\nplace 1\nhold 1\nresume 1\n",
++			"order 1\norder 1 waits for PEN\nerror: order 1 is waiting\nerror: order 1 is waiting\n"},
++		{"held counts as open", "product PEN Pen 2.00\nreceive PEN 5\norder Ana\nadd 1 PEN 2\nplace 1\nhold 1\nreport customers\n",
++			"order 1\nAna 1 orders, 1 open, owes 4.00\n"},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			if got := answers(t, c.input); got != c.want {
++				t.Errorf("got:\n%s\nwant:\n%s", got, c.want)
++			}
++		})
++	}
++}
++
++func answers(t *testing.T, input string) string {
++	t.Helper()
++	var out strings.Builder
++	if err := Print(strings.NewReader(input), &out); err != nil {
++		t.Fatal(err)
++	}
++	return out.String()
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/script/orders.go new/internal/script/orders.go
+--- base/a/internal/script/orders.go	2026-12-22 17:32:17.850273732 -0300
++++ new/internal/script/orders.go	2026-12-22 17:50:31.091861406 -0300
+@@ -67,6 +67,16 @@
+ 	}
+ }
+ 
++func readHold(a *args) action {
++	n := a.order()
++	return silent(func(s *shop.Shop) error { return s.Hold(n) })
++}
++
++func readResume(a *args) action {
++	n := a.order()
++	return silent(func(s *shop.Shop) error { return s.Resume(n) })
++}
++
+ func readReturn(a *args) action {
+ 	n, sku, qty, w := a.order(), a.sku(), a.qty(), a.warehouseOrMain()
+ 	return func(s *shop.Shop) ([]string, error) {
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/server/hold_test.go new/internal/server/hold_test.go
+--- base/a/internal/server/hold_test.go	1969-12-31 21:00:00.000000000 -0300
++++ new/internal/server/hold_test.go	2026-12-22 17:50:45.097103967 -0300
+@@ -0,0 +1,35 @@
++package server
++
++import (
++	"net/http"
++	"path/filepath"
++	"testing"
++)
++
++func TestHold(t *testing.T) {
++	c := start(t, New())
++	c.run("product PEN Pen 2.00\nreceive PEN 5\norder Ana\nadd 1 PEN 2\nplace 1\nhold 1\n", "order 1\n")
++	c.get("/orders/held", http.StatusOK, "1 Ana held 4.00\n")
++	c.get("/orders/placed", http.StatusOK, "")
++	c.get("/order/1", http.StatusOK, "order 1 Ana: held\n  2 x PEN Pen 2.00 = 4.00\ntotal 4.00\n")
++	c.get("/stock", http.StatusOK, "PEN 5 (2 reserved)\n")
++	c.run("ship 1\n", "error: order 1 is held\n")
++	c.get("/stats", http.StatusOK, "requests 2\ncommands 7\nerrors 1\n1 order 1 is held\n")
++}
++
++// A held order is kept in the journal, and it is held again when the shop is
++// restored from it.
++func TestHoldJournal(t *testing.T) {
++	file := filepath.Join(t.TempDir(), "journal")
++	restore := func() client {
++		s, err := Restore(file)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return start(t, s)
++	}
++	restore().run("product PEN Pen 2.00\nreceive PEN 5\norder Ana\nadd 1 PEN 2\nplace 1\nhold 1\nresume 1\nhold 1\n", "order 1\n")
++	c := restore()
++	c.get("/orders/held", http.StatusOK, "1 Ana held 4.00\n")
++	c.run("ship 1\n", "error: order 1 is held\n")
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/order.go new/internal/shop/order.go
+--- base/a/internal/shop/order.go	2026-12-22 17:32:17.858273757 -0300
++++ new/internal/shop/order.go	2026-12-22 17:50:31.091821083 -0300
+@@ -12,19 +12,22 @@
+ 	Draft     State = "draft"
+ 	Waiting   State = "waiting" // placed, when there was not enough to reserve
+ 	Placed    State = "placed"  // all of it is reserved
++	Held      State = "held"    // placed, and put aside: it cannot be sent
+ 	Sending   State = "sending" // a part has left, the rest is reserved
+ 	Shipped   State = "shipped"
+ 	Cancelled State = "cancelled"
+ )
+ 
+ // States are all those of an order.
+-var States = []State{Draft, Waiting, Placed, Sending, Shipped, Cancelled}
++var States = []State{Draft, Waiting, Placed, Held, Sending, Shipped, Cancelled}
+ 
+ // isOwed tells if the customer owes what an order in this state costs.
+ func (st State) isOwed() bool { return st.isOpen() || st == Shipped }
+ 
+ // isOpen tells if an order in this state has something left to send.
+-func (st State) isOpen() bool { return st == Waiting || st == Placed || st == Sending }
++func (st State) isOpen() bool {
++	return st == Waiting || st == Placed || st == Held || st == Sending
++}
+ 
+ // hasSent tells if some of an order in this state has left.
+ func (st State) hasSent() bool { return st == Sending || st == Shipped }
+@@ -201,3 +204,30 @@
+ 	o, err := s.order(n)
+ 	return err == nil && o.state == Waiting
+ }
++
++// Hold puts aside a placed order: it keeps what it has reserved and is owed, but
++// it cannot be sent until it is resumed.
++func (s *Shop) Hold(n OrderNumber) error {
++	o, err := s.order(n)
++	if err != nil {
++		return err
++	}
++	if o.state != Placed {
++		return o.is()
++	}
++	o.state = Held
++	return nil
++}
++
++// Resume makes a held order placed again.
++func (s *Shop) Resume(n OrderNumber) error {
++	o, err := s.order(n)
++	if err != nil {
++		return err
++	}
++	if o.state != Held {
++		return o.is()
++	}
++	o.state = Placed
++	return nil
++}
+diff -ruN -x docs -x tests -x '*.bin' -x '*.md' -x '.*' base/a/internal/shop/send.go new/internal/shop/send.go
+--- base/a/internal/shop/send.go	2026-12-22 17:30:24.361910975 -0300
++++ new/internal/shop/send.go	2026-12-22 17:50:31.091840898 -0300
+@@ -92,7 +92,7 @@
+ 	case Waiting:
+ 		s.waiting = slices.DeleteFunc(s.waiting, func(other *order) bool { return other == o })
+ 		o.state = Cancelled
+-	case Placed:
++	case Placed, Held:
+ 		o.release()
+ 		o.state = Cancelled
+ 	case Sending:

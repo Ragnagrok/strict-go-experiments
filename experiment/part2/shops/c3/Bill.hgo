@@ -1,0 +1,66 @@
+-- What an order costs: its lines, what a code takes from them, and the taxes.
+module Bill (Terms (..), Discount (..), Code (..), Line (..), Charge (..), Bill (..), bill, billAgain, cost, refund) where
+
+import qualified Data.Map as Map
+import Money
+import Quantity
+
+-- What a product is called, and what a unit or a kilo of it costs, without its tax.
+data Terms = Terms {name :: String, price :: Money, tax :: Percent, measure :: Measure}
+  deriving (Eq, Show)
+
+data Discount = PercentOff Percent | AmountOff Money
+  deriving (Eq, Show)
+
+-- A discount, and the products that it is for: with none, it is for all.
+data Code = Code {discount :: Discount, skus :: [String]}
+  deriving (Eq, Show)
+
+-- The price of its terms is the one used for this quantity.
+data Line = Line {sku :: String, qty :: Quantity, terms :: Terms}
+  deriving (Eq, Show)
+
+-- What a line costs in a bill: the net is without its discount, and the tax is that of the net.
+data Charge = Charge {line :: Line, net :: Money, tax :: Money}
+  deriving (Eq, Show)
+
+-- The code is kept as it was, with its name. What was taken is there if there is one, with its name too. The taxes are by rate, from the lowest, and without that of 0%.
+data Bill = Bill {charges :: [Charge], code :: Maybe (String, Code), taken :: Maybe (String, Money), net :: Money, taxes :: [(Percent, Money)], total :: Money}
+  deriving (Eq, Show)
+
+bill :: Maybe (String, Code) -> [Line] -> Bill
+bill code sold =
+  Bill {charges, code, taken = (\(name, _) -> (name, sumOf off)) <$> code, net, taxes, total = sumOf (net : map snd taxes)}
+  where
+    off = maybe (map (const zero) sold) (\(_, c) -> takenFrom c sold) code
+    charges = zipWith (\l o -> charge l (minus (cost l) o)) sold off
+    charge l n = Charge {line = l, net = n, tax = percentOf l.terms.tax n}
+    net = sumOf (map (.net) charges)
+    taxes = Map.toList (Map.fromListWith plus [(c.line.terms.tax, c.tax) | c <- charges, c.line.terms.tax /= noPercent])
+
+-- The bill of other lines, with the code that this one was made with.
+billAgain :: Bill -> [Line] -> Bill
+billAgain b = bill b.code
+
+-- What a line costs before its discount and its tax.
+cost :: Line -> Money
+cost l = costOf l.qty l.terms.price
+
+-- What is given back when this many of a line, in all, have come back.
+refund :: Quantity -> Charge -> Money
+refund qty c = shareOf qty c.line.qty (plus c.net c.tax)
+
+-- What a code takes from each line.
+takenFrom :: Code -> [Line] -> [Money]
+takenFrom code sold = case code.discount of
+  PercentOff percent -> [if isFor l then percentOf percent (cost l) else zero | l <- sold]
+  AmountOff amount -> procedure
+    var left = amount
+    var off = []
+    for l in sold do
+      let o = if isFor l then min left (cost l) else zero
+      left := minus left o
+      off := o : off
+    reverse off
+  where
+    isFor l = null code.skus || l.sku `elem` code.skus

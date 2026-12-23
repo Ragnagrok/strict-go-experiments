@@ -1,0 +1,8 @@
+./Shop.hgo:65:26: in itemOf, in price: type mismatch: expected (_, _), got Maybe (Quantity, Money)
+   |
+65 |       | otherwise = snd (Map.lookupLE quantity p.bulk)
+   |                          ^^^^^^^^^^^^
+
+This is the first argument of snd:
+
+    snd :: (a, b) -> b

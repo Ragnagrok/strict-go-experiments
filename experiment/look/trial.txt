@@ -1,0 +1,2 @@
+v05 | 05 | {"change": 5, "ok": 128, "of": 128} | {"seconds": 193, "think": 131, "write": 33, "tools": 29, "turns": 21, "out": 36512, "cost": 538049, "before": 12, "until": 132, "look": 5, "read": 118, "model": "haiku-5-5"} | check-ok | docs-same | 249 | a95e6553f77aeca92
+v09 | 09 | {"change": 9, "ok": 127, "of": 127} | {"seconds": 160, "think": 103, "write": 33, "tools": 24, "turns": 16, "out": 32731, "cost": 424640, "before": 9, "until": 106, "look": 5, "read": 89, "model": "haiku-5-5"} | check-ok | docs-same | 330 | a2bfb62ac5d06612e

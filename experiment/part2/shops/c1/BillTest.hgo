@@ -1,0 +1,52 @@
+module BillTest (roundsHalvesUp, roundsWhatALineCosts, takesPercentByLine, spendsAmountInOrder, taxesByRate, addsUp) where
+
+import Bill
+import Money (percentOf)
+import Test.QuickCheck
+
+-- So many whole ones.
+charge :: String -> Int -> Int -> Int -> Charge
+charge sku count price tax = Charge {sku, quantity = count * 1000, name = "x", price, tax}
+
+code :: Discount -> [String] -> Maybe Code
+code discount skus = Just (Code {name = "C", discount, skus})
+
+roundsHalvesUp :: Property
+roundsHalvesUp = [percentOf 10 4, percentOf 10 5, percentOf 50 1, percentOf 50 3, percentOf 100 7, percentOf 0 7] === [0, 1, 1, 2, 7, 0]
+
+-- 1.875 is 1.88, and the discount and the tax are of that.
+roundsWhatALineCosts :: Property
+roundsWhatALineCosts = (b.code, b.net, b.taxes, b.total) === (Just ("C", 94), 94, [(50, 47)], 141)
+  where
+    b = bill (code (Percent 50) []) [(charge "A" 1 150 50) {quantity = 1250}]
+
+-- 10% of 0.05 is a cent in each line, and not 0.01 of the 0.10 of both.
+takesPercentByLine :: Property
+takesPercentByLine =
+  map (\skus -> (bill (code (Percent 10) skus) [charge "A" 1 5 0, charge "B" 1 5 0]).code) [[], ["B"], ["Z"]]
+    === [Just ("C", 2), Just ("C", 1), Just ("C", 0)]
+
+-- What the amount leaves of each line is seen in the taxes, at 100%.
+spendsAmountInOrder :: Property
+spendsAmountInOrder =
+  map (\(a, skus) -> (bill (code (Amount a) skus) sold).taxes) [(150, []), (150, ["B", "C"]), (900, ["A", "C"])]
+    === [[(1, 0), (10, 5), (100, 100)], [(1, 1), (10, 0), (100, 50)], [(1, 0), (10, 10), (100, 0)]]
+  where
+    sold = [charge "A" 1 100 1, charge "B" 1 100 10, charge "C" 1 100 100]
+
+-- The tax is of each line, and then added: 10% of 0.05 is a cent in each, and not 0.01 of the 0.10 of both.
+taxesByRate :: Property
+taxesByRate =
+  bill Nothing sold === Bill {charges = sold, code = Nothing, net = 310, taxes = [(10, 2), (21, 42)], totals = [242, 6, 100, 6], total = 354}
+  where
+    sold = [charge "A" 2 100 21, charge "B" 1 5 10, charge "C" 1 100 0, charge "D" 1 5 10]
+
+addsUp :: Bool -> Positive Int -> [(NonNegative Int, NonNegative Int)] -> Property
+addsUp percent (Positive n) sold =
+  b.net + maybe 0 snd b.code === sum (map cost charges)
+    .&&. b.total === b.net + sum (map snd b.taxes)
+    .&&. b.total === sum b.totals
+    .&&. property (b.net >= 0)
+  where
+    b = bill (code (if percent then Percent (min 100 n) else Amount n) []) charges
+    charges = [charge "A" (q.getNonNegative + 1) (p.getNonNegative + 1) (mod p.getNonNegative 101) | (q, p) <- sold]

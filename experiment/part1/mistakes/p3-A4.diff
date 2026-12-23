@@ -1,0 +1,24 @@
+diff -ru right/p3/internal/shop/stock.go p3-A4/internal/shop/stock.go
+--- right/p3/internal/shop/stock.go	2026-12-22 13:50:39.016850806 -0300
++++ p3-A4/internal/shop/stock.go	2026-12-22 14:04:04.913216387 -0300
+@@ -42,13 +42,16 @@
+ 
+ // priceFor is the price of each in a line with that quantity.
+ func (p *product) priceFor(qty Qty) Money {
+-	price, reached := p.price, Qty(0)
+-	for from, bulkPrice := range p.bulk {
++	if len(p.bulk) == 0 {
++		return p.price
++	}
++	var reached Qty
++	for from := range p.bulk {
+ 		if from <= qty && from > reached {
+-			price, reached = bulkPrice, from
++			reached = from
+ 		}
+ 	}
+-	return price
++	return p.bulk[reached]
+ }
+ 
+ func (p *product) soldBy() error {

@@ -1,0 +1,9 @@
+-- What the numbers of the input are written with.
+module Digits (isWhole) where
+
+import Data.Char (isDigit)
+import qualified Data.String as S
+
+-- One digit or more, up to this many, with no 0 at the start unless it is the only one.
+isWhole :: Int -> String -> Bool
+isWhole most s = s == "0" || (S.length s >= 1 && S.length s <= most && S.all isDigit s && not (S.isPrefixOf "0" s))

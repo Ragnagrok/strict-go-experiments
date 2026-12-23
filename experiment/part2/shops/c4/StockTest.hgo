@@ -1,0 +1,33 @@
+module StockTest (prefersTheFirstThatHasAll, takesFromEachInOrder, allotsWhatIsAsked) where
+
+import qualified Data.Map as Map
+import Quantity (thousandths, whole)
+import qualified Quantity as Q
+import Stock
+import Test.QuickCheck
+
+prefersTheFirstThatHasAll :: Property
+prefersTheFirstThatHasAll =
+  map (`allotted` [(3, 0), (9, 4), (8, 0)]) [3, 4, 5, 6] === [Just [(1, 3)], Just [(2, 4)], Just [(2, 5)], Just [(3, 6)]]
+
+takesFromEachInOrder :: Property
+takesFromEachInOrder =
+  map (`allotted` [(3, 0), (5, 5), (4, 1), (2, 0)]) [4, 6, 7, 8, 9]
+    === [Just [(1, 3), (3, 1)], Just [(1, 3), (3, 3)], Just [(1, 3), (3, 3), (4, 1)], Just [(1, 3), (3, 3), (4, 2)], Nothing]
+
+-- For any shelves: as many as are asked, never more than are free in a warehouse, and nothing only if there are not enough.
+allotsWhatIsAsked :: Positive Int -> [(NonNegative Int, NonNegative Int)] -> Property
+allotsWhatIsAsked (Positive wanted) amounts = case allot (whole wanted) shelves of
+  Nothing -> property (all'.there `Q.minus` all'.reserved < whole wanted)
+  Just parts -> Q.total (map snd parts) === whole wanted .&&. property (all (\(w, n) -> n > Q.zero && n <= freeIn w shelves) parts)
+  where
+    shelves = shelvesOf [(kept + more, kept) | (NonNegative kept, NonNegative more) <- amounts]
+    all' = together shelves
+
+-- By the numbers of the warehouses, for shelves of what there is and what is reserved in each.
+allotted :: Int -> [(Int, Int)] -> Maybe [(Int, Int)]
+allotted wanted amounts = fmap (map (\(w, n) -> (w.number, thousandths n `div` 1000))) (allot (whole wanted) (shelvesOf amounts))
+
+shelvesOf :: [(Int, Int)] -> Shelves
+shelvesOf amounts =
+  Map.fromList [(Warehouse {number, name = "W" ++ show number}, Shelf {there = whole there, reserved = whole reserved}) | (number, (there, reserved)) <- zip [1 .. length amounts] amounts]

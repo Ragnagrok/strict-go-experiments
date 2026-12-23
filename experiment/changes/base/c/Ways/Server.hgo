@@ -1,0 +1,52 @@
+-- The shop over HTTP, as docs/server.md says.
+module Ways.Server (serveShop) where
+
+import Commands.Command
+import Commands.Problem
+import Commands.Words (Word (..), wordOf)
+import Network.HTTP.Server
+import System.Timeout (timeout)
+import Ways.Keeper
+
+-- Answers until its thread is cancelled.
+serveShop :: Listener -> Keeper -> IO ()
+serveShop listener keeper = serveOn settings listener (pages keeper)
+
+-- A script may be long, and a client may take its time to send it.
+settings :: Settings
+settings = defaultSettings {maxBody = 1000000000, readTimeout = 3600 * second}
+
+second :: Int
+second = 1000000
+
+pages :: Keeper -> [Route]
+pages keeper =
+  [ route "POST /run" (\r -> plain <$> runScript keeper r.body)
+  , route "GET /stats" (\_ -> plain <$> stats keeper)
+  , route "GET /order/{word}/wait" (\r -> waitForOrder keeper (about "show" r))
+  , route "/" (\_ -> pure (withStatus 404 (plain ["not found"])))
+  ]
+    ++ [route ("GET /" ++ command) (\_ -> reply keeper (readQuestion [Plain command])) | command <- ["stock", "orders", "customers", "purchases"]]
+    ++ [ route ("GET /" ++ path ++ "/{word}") (reply keeper . about command)
+       | (path, command) <- [("orders", "orders"), ("order", "show"), ("history", "history"), ("balance", "balance"), ("report", "report")]
+       ]
+
+-- The question that a command makes about the word of the path.
+about :: String -> Request -> Maybe Question
+about command r = wordOf (pathValue "word" r) >>= \word -> readQuestion [Plain command, word]
+
+reply :: Keeper -> Maybe Question -> IO Response
+reply keeper question = either refused plain <$> maybe (pure (Left BadCommand)) (ask keeper) question
+  where
+    refused problem = withStatus 400 (plain [errorLine problem])
+
+-- Answers once the order is not waiting, or after two seconds.
+waitForOrder :: Keeper -> Maybe Question -> IO Response
+waitForOrder keeper question = do
+  case question of
+    Just (ShowOrder n) -> () <$ timeout (2 * second) (untilSettled keeper n)
+    _ -> pure ()
+  reply keeper question
+
+plain :: [String] -> Response
+plain = text . unlines

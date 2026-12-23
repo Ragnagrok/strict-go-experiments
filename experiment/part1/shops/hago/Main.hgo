@@ -1,0 +1,10 @@
+module Main where
+
+import Batch (runFiles)
+import Script (answer)
+import System.Environment (getArgs)
+
+main :: IO ()
+main = getArgs >>= \case
+  [] -> interact answer
+  files -> runFiles files >>= putStr . unlines

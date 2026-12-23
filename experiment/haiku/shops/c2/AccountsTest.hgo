@@ -1,0 +1,125 @@
+-- Accounts: what a customer owes, what they paid, the limit on what they may owe, and the customers there are.
+module AccountsTest
+  ( owesAndIsOwed
+  , customersAreSortedAndOnce
+  , refusesWhatWouldBeOverTheLimit
+  , zeroLimitRefusesAnyOrder
+  , saysNoCustomer
+  ) where
+
+import Shop
+import Test.QuickCheck
+
+-- A draft owes nothing; placed, it owes its total; paying takes it off, and what is paid over is owed back.
+owesAndIsOwed :: Property
+owesAndIsOwed =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "receive APPLE 5"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 2"
+    , "balance \"Ana Paz\""
+    , "place 1"
+    , "balance \"Ana Paz\""
+    , "pay \"Ana Paz\" 0.50"
+    , "balance \"Ana Paz\""
+    , "pay \"Ana Paz\" 2.00"
+    , "balance \"Ana Paz\""
+    ])
+  === unlines
+    [ "order 1"
+    , "Ana Paz owes nothing"
+    , "Ana Paz owes 2.00"
+    , "Ana Paz owes 1.50"
+    , "Ana Paz is owed 0.50"
+    ]
+
+-- Every customer with an order is listed once, in the order of their names, whatever the state of their orders.
+customersAreSortedAndOnce :: Property
+customersAreSortedAndOnce =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "receive APPLE 9"
+    , "order Bo"
+    , "order \"Ana Paz\""
+    , "add 2 APPLE 1"
+    , "place 2"
+    , "order \"Zoe\""
+    , "order Ana"
+    , "customers"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 2"
+    , "order 3"
+    , "order 4"
+    , "Ana owes nothing"
+    , "Ana Paz owes 1.00"
+    , "Bo owes nothing"
+    , "Zoe owes nothing"
+    ]
+
+-- A placed order that would take a customer over their limit is refused with what they would owe; a limit may be
+-- set again, and none takes it away.
+refusesWhatWouldBeOverTheLimit :: Property
+refusesWhatWouldBeOverTheLimit =
+  run (unlines
+    [ "product APPLE Apple 1.00 10%"
+    , "receive APPLE 9"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 2"
+    , "limit \"Ana Paz\" 2.00"
+    , "place 1"
+    , "limit \"Ana Paz\" 2.20"
+    , "place 1"
+    , "order \"Ana Paz\""
+    , "add 2 APPLE 1"
+    , "place 2"
+    , "limit \"Ana Paz\" none"
+    , "place 2"
+    , "balance \"Ana Paz\""
+    ])
+  === unlines
+    [ "order 1"
+    , "error: Ana Paz would owe 2.20, over 2.00"
+    , "order 2"
+    , "error: Ana Paz would owe 3.30, over 2.20"
+    , "Ana Paz owes 3.30"
+    ]
+
+-- A limit of 0.00 refuses every order that costs anything.
+zeroLimitRefusesAnyOrder :: Property
+zeroLimitRefusesAnyOrder =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "receive APPLE 1"
+    , "order Bo"
+    , "add 1 APPLE 1"
+    , "limit Bo 0.00"
+    , "place 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "error: Bo would owe 1.00, over 0.00"
+    ]
+
+-- A customer is one who has an order: the balance, payments and limits of anyone else are refused by name.
+saysNoCustomer :: Property
+saysNoCustomer =
+  run (unlines
+    [ "order Ana"
+    , "balance Bo"
+    , "pay Bo 1.00"
+    , "limit Bo 1.00"
+    , "pay Ana 0.00"
+    , "pay Ana 1.00"
+    , "balance Ana"
+    ])
+  === unlines
+    [ "order 1"
+    , "error: no customer Bo"
+    , "error: no customer Bo"
+    , "error: no customer Bo"
+    , "error: bad command"
+    , "Ana is owed 1.00"
+    ]

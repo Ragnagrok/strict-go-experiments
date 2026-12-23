@@ -1,0 +1,301 @@
+diff -ru right/p1/Billing.hgo p1-D1/Billing.hgo
+--- right/p1/Billing.hgo	2026-12-22 13:50:50.019888504 -0300
++++ p1-D1/Billing.hgo	2026-12-22 14:05:19.581361360 -0300
+@@ -6,7 +6,6 @@
+   , Line (..)
+   , Bill (..)
+   , charge
+-  , keeping
+   , paidFor
+   , total
+   , net
+@@ -43,7 +42,7 @@
+ data Line = Line {item :: Item, cost :: Money, discounted :: Money, tax :: Money}
+   deriving (Eq, Show)
+ 
+--- Made by charge and keeping only, so its lines always follow from its items and its code.
++-- Made by charge only, so its lines always follow from its items and its code.
+ data Bill = Bill {lines :: [Line], code :: Maybe Code}
+   deriving (Eq, Show)
+ 
+@@ -66,11 +65,6 @@
+       | covers item = let used = min left cost in (left - used, used)
+       | otherwise = (left, 0)
+ 
+--- The bill for only this much of each product, at the prices it had.
+-keeping :: (Sku -> Quantity) -> Bill -> Bill
+-keeping quantityOf bill =
+-  charge bill.code [kept | l <- bill.lines, let kept = l.item {quantity = quantityOf l.item.sku}, kept.quantity > 0]
+-
+ -- What the customer pays for a line, with its discount and its tax.
+ paidFor :: Line -> Money
+ paidFor l = l.cost - l.discounted + l.tax
+diff -ru right/p1/Order.hgo p1-D1/Order.hgo
+--- right/p1/Order.hgo	2026-12-22 13:50:50.023888517 -0300
++++ p1-D1/Order.hgo	2026-12-22 14:05:19.581339281 -0300
+@@ -3,6 +3,8 @@
+   ( Order (..)
+   , Phase (..)
+   , Basket (..)
++  , Sale (..)
++  , Lot (..)
+   , Dispatch (..)
+   , Load (..)
+   , Parcel (..)
+@@ -12,6 +14,7 @@
+   , stageName
+   , addItem
+   , sentOf
++  , keeping
+   , charged
+   ) where
+ 
+@@ -25,18 +28,26 @@
+ data Order = Order {customer :: Customer, phase :: Phase}
+   deriving (Eq, Show)
+ 
+--- An open order is priced as of today, so it has no bill; the others keep that of when they stopped being open.
++-- An open order has the code as it is today; the others keep that of when they stopped being open.
+ data Phase
+   = Open Basket
+-  | Queued Bill
+-  | Active Bill Dispatch
+-  | Dropped Bill
++  | Queued Sale
++  | Active Sale Dispatch
++  | Dropped Sale
+   deriving (Eq, Show)
+ 
+ -- What an open order asks for, in the order it was added, each product once.
+ data Basket = Basket {wanted :: [(Sku, Quantity)], code :: Maybe CodeName}
+   deriving (Eq, Show)
+ 
++-- What is sold in an order, in the order it was added, each product once.
++data Sale = Sale {lots :: [Lot], code :: Maybe Code}
++  deriving (Eq, Show)
++
++-- So much of a product, at the price of as many as were ordered.
++data Lot = Lot {sku :: Sku, ordered :: Quantity, quantity :: Quantity}
++  deriving (Eq, Show)
++
+ -- What is reserved and has not left, in the order of the lines, the parcels that left, and what came back of them.
+ data Dispatch = Dispatch
+   { pending :: [(Warehouse, Load)]
+@@ -82,10 +93,15 @@
+ sentOf :: Dispatch -> Sku -> Quantity
+ sentOf dispatch sku = sum [l.quantity | p <- dispatch.parcels, l <- p.loads, l.sku == sku]
+ 
+--- What the customer has to pay for an order, less what was given back.
+-charged :: Order -> Money
+-charged order = case order.phase of
++-- Only this much of each product, at the price it had.
++keeping :: (Sku -> Quantity) -> Sale -> Sale
++keeping quantityOf sale =
++  sale {lots = [kept | lot <- sale.lots, let kept = lot {quantity = quantityOf lot.sku}, kept.quantity > 0]}
++
++-- What the customer has to pay for an order with this bill, less what was given back.
++charged :: Bill -> Order -> Money
++charged bill order = case order.phase of
+   Open _ -> 0
+-  Queued bill -> total bill
+-  Active bill dispatch -> total bill - sum (map (.refunded) (Map.elems dispatch.returns))
++  Queued _ -> total bill
++  Active _ dispatch -> total bill - sum (map (.refunded) (Map.elems dispatch.returns))
+   Dropped _ -> 0
+diff -ru right/p1/Perform.hgo p1-D1/Perform.hgo
+--- right/p1/Perform.hgo	2026-12-22 13:50:57.371265806 -0300
++++ p1-D1/Perform.hgo	2026-12-22 14:05:19.581478826 -0300
+@@ -65,23 +65,22 @@
+     order <- findOrder shop n
+     basket <- openBasket n order
+     not (null basket.wanted) `orElse` OrderIsEmpty n
+-    let bill = billOf shop order
+-    withinLimit shop order.customer bill
+-    Right (placeOrQueue n order bill shop)
++    withinLimit shop order.customer (billOf shop order)
++    Right (placeOrQueue n order (saleOf shop order) shop)
+   Ship n from -> do
+     order <- findOrder shop n
+     mapM_ (checkWarehouse shop) from
+-    (bill, dispatch) <- toSend n order
++    (sale, dispatch) <- toSend n order
+     forM_ from (\w -> any ((== w) . fst) dispatch.pending `orElse` NothingIn n w)
+-    Right (ship n order bill dispatch (maybe shop.warehouses pure from) shop)
++    Right (ship n order sale dispatch (maybe shop.warehouses pure from) shop)
+   Cancel n -> do
+     order <- findOrder shop n
+     placeQueued <$> cancel n order shop
+   Return n sku quantity warehouse -> do
+     order <- findOrder shop n
+     checkWarehouse shop warehouse
+-    (bill, dispatch) <- sent n order
+-    line <- find ((== sku) . (.item.sku)) bill.lines `orFail` OrderLacks n sku
++    (sale, dispatch) <- sent n order
++    line <- find ((== sku) . (.item.sku)) (billOf shop order).lines `orFail` OrderLacks n sku
+     fits sku line.item.measure quantity
+     let before = Map.findWithDefault (Returned {quantity = 0, refunded = 0}) sku dispatch.returns
+         back = before.quantity + quantity
+@@ -90,7 +89,7 @@
+     let returns = Map.insert sku (Returned {quantity = back, refunded}) dispatch.returns
+         (after, said) =
+           placeQueued
+-            (onShelves sku (Stock.arrive quantity warehouse) (setPhase n order (Active bill dispatch {returns}) shop))
++            (onShelves sku (Stock.arrive quantity warehouse) (setPhase n order (Active sale dispatch {returns}) shop))
+     Right (after, ("refund " ++ writeMoney (refunded - before.refunded)) : said)
+   ShowOrder n -> do
+     order <- findOrder shop n
+@@ -145,15 +144,15 @@
+   _ -> Left (wrongStage n order)
+ 
+ -- An order with something that has not left.
+-toSend :: OrderId -> Order -> Either Problem (Bill, Dispatch)
++toSend :: OrderId -> Order -> Either Problem (Sale, Dispatch)
+ toSend n order = case order.phase of
+-  Active bill dispatch | not (null dispatch.pending) -> Right (bill, dispatch)
++  Active sale dispatch | not (null dispatch.pending) -> Right (sale, dispatch)
+   _ -> Left (wrongStage n order)
+ 
+ -- An order with something that has left.
+-sent :: OrderId -> Order -> Either Problem (Bill, Dispatch)
++sent :: OrderId -> Order -> Either Problem (Sale, Dispatch)
+ sent n order = case order.phase of
+-  Active bill dispatch | not (null dispatch.parcels) -> Right (bill, dispatch)
++  Active sale dispatch | not (null dispatch.parcels) -> Right (sale, dispatch)
+   _ -> Left (wrongStage n order)
+ 
+ withinLimit :: Shop -> Customer -> Bill -> Either Problem ()
+@@ -187,24 +186,27 @@
+     account = Map.findWithDefault (Account {orders = [], paid = 0, limit = Nothing}) customer shop.accounts
+     numbered = shop {orders = Map.insert n (Order {customer, phase = Open (Basket {wanted = [], code = Nothing})}) shop.orders}
+ 
+-placeOrQueue :: OrderId -> Order -> Bill -> Shop -> (Shop, [String])
+-placeOrQueue n order bill shop = case place n order bill shop of
++placeOrQueue :: OrderId -> Order -> Sale -> Shop -> (Shop, [String])
++placeOrQueue n order sale shop = case place n order sale shop of
+   Right placed -> (placed, [])
+   Left sku ->
+-    ( (setPhase n order (Queued bill) shop) {queue = shop.queue ++ [n]}
++    ( (setPhase n order (Queued sale) shop) {queue = shop.queue ++ [n]}
+     , ["order " ++ show n ++ " waits for " ++ sku.text]
+     )
+ 
+--- Reserves all that the bill has, or says the first product of which there is not enough.
+-place :: OrderId -> Order -> Bill -> Shop -> Either Sku Shop
+-place n order bill shop = do
+-  pending <- concat <$> traverse (loadsFor . (.item)) bill.lines
++-- Reserves all that is sold, or says the first product of which there is not enough.
++place :: OrderId -> Order -> Sale -> Shop -> Either Sku Shop
++place n order sale shop = do
++  pending <- concat <$> traverse loadsFor sale.lots
+   let dispatch = Dispatch {pending, parcels = [], returns = Map.empty}
+-  Right (onLoads Stock.reserve pending (setPhase n order (Active bill dispatch) shop))
++  Right (onLoads Stock.reserve pending (setPhase n order (Active sale dispatch) shop))
+   where
+-    loadsFor item = case Map.lookup item.sku shop.products >>= Stock.allocate shop.warehouses item.quantity . (.shelves) of
+-      Nothing -> Left item.sku
+-      Just found -> Right [(w, Load {sku = item.sku, measure = item.measure, quantity}) | (w, quantity) <- found]
++    loadsFor lot = case Map.lookup lot.sku shop.products >>= loadsOf lot of
++      Nothing -> Left lot.sku
++      Just loads -> Right loads
++    loadsOf lot p = do
++      found <- Stock.allocate shop.warehouses lot.quantity p.shelves
++      Just [(w, Load {sku = lot.sku, measure = p.measure, quantity}) | (w, quantity) <- found]
+ 
+ -- Places those that wait and for which there is now enough, from the first, and says which.
+ placeQueued :: Shop -> (Shop, [String])
+@@ -224,12 +226,12 @@
+ placeIfEnough n shop = do
+   order <- Map.lookup n shop.orders
+   case order.phase of
+-    Queued bill -> either (const Nothing) Just (place n order bill shop)
++    Queued sale -> either (const Nothing) Just (place n order sale shop)
+     _ -> Nothing
+ 
+ -- Sends what the order has reserved in these warehouses, a parcel from each that has some.
+-ship :: OrderId -> Order -> Bill -> Dispatch -> [Warehouse] -> Shop -> (Shop, [String])
+-ship n order bill dispatch from shop = (onLoads Stock.leave leaving (setPhase n order (Active bill after) shop), said)
++ship :: OrderId -> Order -> Sale -> Dispatch -> [Warehouse] -> Shop -> (Shop, [String])
++ship n order sale dispatch from shop = (onLoads Stock.leave leaving (setPhase n order (Active sale after) shop), said)
+   where
+     (leaving, staying) = partition ((`elem` from) . fst) dispatch.pending
+     parcels = [Parcel {warehouse = w, loads} | w <- from, let loads = [load | (at, load) <- leaving, at == w], not (null loads)]
+@@ -238,16 +240,16 @@
+ 
+ cancel :: OrderId -> Order -> Shop -> Either Problem Shop
+ cancel n order shop = case (stage order, order.phase) of
+-  (Sending, Active bill dispatch)
++  (Sending, Active sale dispatch)
+     | not (Map.null dispatch.returns) -> Left (OrderHasReturns n)
+-    | otherwise -> Right (stopSending bill dispatch)
+-  (Placed, Active bill dispatch) -> Right (onLoads Stock.release dispatch.pending (setPhase n order (Dropped bill) shop))
+-  (_, Queued bill) -> Right (setPhase n order (Dropped bill) shop) {queue = filter (/= n) shop.queue}
+-  (_, Open _) -> Right (setPhase n order (Dropped (billOf shop order)) shop)
++    | otherwise -> Right (stopSending sale dispatch)
++  (Placed, Active sale dispatch) -> Right (onLoads Stock.release dispatch.pending (setPhase n order (Dropped sale) shop))
++  (_, Queued sale) -> Right (setPhase n order (Dropped sale) shop) {queue = filter (/= n) shop.queue}
++  (_, Open _) -> Right (setPhase n order (Dropped (saleOf shop order)) shop)
+   _ -> Left (wrongStage n order)
+   where
+-    stopSending bill dispatch =
++    stopSending sale dispatch =
+       onLoads
+         Stock.release
+         dispatch.pending
+-        (setPhase n order (Active (keeping (sentOf dispatch) bill) dispatch {pending = []}) shop)
++        (setPhase n order (Active (keeping (sentOf dispatch) sale) dispatch {pending = []}) shop)
+diff -ru right/p1/Shop.hgo p1-D1/Shop.hgo
+--- right/p1/Shop.hgo	2026-12-22 13:50:50.030888541 -0300
++++ p1-D1/Shop.hgo	2026-12-22 14:05:19.581382128 -0300
+@@ -1,5 +1,5 @@
+ -- The state of a shop, and what follows from it.
+-module Shop (Shop (..), Product (..), Account (..), empty, billOf, owes) where
++module Shop (Shop (..), Product (..), Account (..), empty, saleOf, billOf, owes) where
+ 
+ import Amounts
+ import Billing
+@@ -43,25 +43,29 @@
+   , accounts = Map.empty
+   }
+ 
+--- The bill that an order has, or that it would have today if it is open.
++-- What is sold in an order, or what would be today if it is open.
++saleOf :: Shop -> Order -> Sale
++saleOf shop order = case order.phase of
++  Open basket ->
++    Sale
++      { lots = [Lot {sku, ordered = quantity, quantity} | (sku, quantity) <- basket.wanted]
++      , code = basket.code >>= \code -> Map.lookup code shop.codes
++      }
++  Queued sale -> sale
++  Active sale _ -> sale
++  Dropped sale -> sale
++
+ billOf :: Shop -> Order -> Bill
+-billOf shop order = case order.phase of
+-  Open basket -> priced shop basket
+-  Queued bill -> bill
+-  Active bill _ -> bill
+-  Dropped bill -> bill
+-
+-priced :: Shop -> Basket -> Bill
+-priced shop basket =
+-  charge
+-    (basket.code >>= \code -> Map.lookup code shop.codes)
+-    [itemOf sku quantity p | (sku, quantity) <- basket.wanted, Just p <- [Map.lookup sku shop.products]]
++billOf shop order = charge sale.code [itemOf lot p | lot <- sale.lots, Just p <- [Map.lookup lot.sku shop.products]]
++  where
++    sale = saleOf shop order
+ 
+-itemOf :: Sku -> Quantity -> Product -> Item
+-itemOf sku quantity p = Item {sku, name = p.name, measure = p.measure, quantity, price, rate = p.rate}
++itemOf :: Lot -> Product -> Item
++itemOf lot p =
++  Item {sku = lot.sku, name = p.name, measure = p.measure, quantity = lot.quantity, price, rate = p.rate}
+   where
+-    price = maybe p.price snd (Map.lookupLE quantity p.bulk)
++    price = maybe p.price snd (Map.lookupLE lot.ordered p.bulk)
+ 
+ -- Less than nothing is what the shop owes them.
+ owes :: Shop -> Account -> Money
+-owes shop account = sum [charged order | n <- account.orders, Just order <- [Map.lookup n shop.orders]] - account.paid
++owes shop account = sum [charged (billOf shop order) order | n <- account.orders, Just order <- [Map.lookup n shop.orders]] - account.paid

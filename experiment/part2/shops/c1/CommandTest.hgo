@@ -1,0 +1,95 @@
+module CommandTest (skipsBlanks, readsNames, refusesQuotes, readsSkus, readsNumbers, readsPrices, readsQuantities, readsKilos, readsTaxes, readsBulks, readsCodes, readsUses, readsWarehouses, readsReturns, readsAccounts, refusesOtherForms, amountsComeBack) where
+
+import Bill (Discount (..))
+import Command
+import Money
+import Quantity (Unit (..))
+import Test.QuickCheck
+
+skipsBlanks :: Property
+skipsBlanks = map readLine ["", "   ", "# a \"", "  #"] === [Blank, Blank, Blank, Blank]
+
+readsNames :: Property
+readsNames =
+  map readLine ["order Bo", "  order   \"Ana  Paz\"  ", "order \" \"", "order #1", "order \"Bo\""]
+    === map (Good . NewOrder) ["Bo", "Ana  Paz", " ", "#1", "Bo"]
+
+refusesQuotes :: Property
+refusesQuotes = allBad
+  ["order \"\"", "order \"Bo", "order Bo\"", "order B\"o", "order \"Bo\"x", "order \"A\"\"B\"", "\"order\" Bo", "receive \"A\" 1", "orders \"draft\"", "product A \"B\"1.00"]
+
+readsSkus :: Property
+readsSkus =
+  map readLine ["receive A 1", "receive T-SHIRT2 1", "receive A- 1"] === map (\s -> Good (Receive s 1000 Nothing)) ["A", "T-SHIRT2", "A-"]
+    .&&. allBad ["receive a 1", "receive 2A 1", "receive -A 1", "receive Ab 1", "receive É 1", "receive A_ 1"]
+
+readsNumbers :: Property
+readsNumbers =
+  map readLine ["place 1", "place 999999", "place 100"] === map (Good . Place) [1, 999999, 100]
+    .&&. allBad ["place 0", "place 01", "place 1000000", "place -1", "place +1", "place 1.0", "place x", "place ١"]
+
+readsPrices :: Property
+readsPrices =
+  map readLine ["product A B 1.50", "product A B 0.08", "product A B 9999999.99"] === map (\p -> Good (SetProduct "A" "B" p 0 Each)) [150, 8, 999999999]
+    .&&. allBad (map ("product A B " ++) ["0.00", "00.05", "01.00", "1", "1.5", "1.500", ".50", "1.", "10000000.00", "-1.00", "1,50", "1.0.00"])
+
+-- In each command that has one, and only where it goes.
+readsQuantities :: Property
+readsQuantities =
+  map readLine ["receive A 2.5", "receive A 0.125 S", "move A 1.50 S T", "bulk A 2.5 1.00", "add 1 A 3", "return 1 A 0.5", "return 1 A 0.5 S"]
+    === map Good [Receive "A" 2500 Nothing, Receive "A" 125 (Just "S"), Move "A" 1500 "S" "T", SetBulk "A" 2500 100, Add 1 "A" 3000, Return 1 "A" 500 Nothing, Return 1 "A" 500 (Just "S")]
+    .&&. allBad ["receive A 0.0", "receive A 2.5 kg", "add 1 A 1.2345", "add 1.0 A 1", "return 1 A 01.5", "receive A \"2.5\""]
+
+readsKilos :: Property
+readsKilos =
+  map readLine ["product A B 1.00 7% kg", "product A B 1.00 kg", "product A kg 1.00"]
+    === map Good [SetProduct "A" "B" 100 7 Kilo, SetProduct "A" "B" 100 0 Kilo, SetProduct "A" "kg" 100 0 Each]
+    .&&. allBad ["product A B 1.00 kg 7%", "product A B 1.00 KG", "product A B 1.00 \"kg\"", "product A B 1.00 7% kg kg", "product A B 1.00 7% unit", "product A B kg"]
+
+readsTaxes :: Property
+readsTaxes =
+  map (readLine . ("product A \"B C\" 1.00 " ++)) ["0%", "7%", "21%", "100%"] === map (\t -> Good (SetProduct "A" "B C" 100 t Each)) [0, 7, 21, 100]
+    .&&. allBad (map ("product A B 1.00 " ++) ["21", "%", "00%", "07%", "101%", "1000%", "-1%", "1.5%", "7%%", "7 %", "\"7%\"", "7% 7%"])
+
+readsBulks :: Property
+readsBulks =
+  readLine "bulk A 12 1.25" === Good (SetBulk "A" 12000 125)
+    .&&. allBad ["bulk A 12", "bulk A 0 1.25", "bulk A 12 0.00", "bulk a 12 1.25", "bulk A 12 1.25 1", "bulk A 12 5%"]
+
+readsCodes :: Property
+readsCodes =
+  map readLine ["code C-1 10%", "code C 100% A", "code C 0.05 B A"]
+    === map Good [SetCode "C-1" (Percent 10) [], SetCode "C" (Percent 100) ["A"], SetCode "C" (Amount 5) ["B", "A"]]
+    .&&. allBad ["code C", "code c 10%", "code none 10%", "code C 0%", "code C 101%", "code C 0.00", "code C 10", "code C 10% a", "code C 10% \"A\"", "code \"C\" 10%"]
+
+readsUses :: Property
+readsUses =
+  map readLine ["use 1 C", "use 1 none"] === map Good [Use 1 (Just "C"), Use 1 Nothing]
+    .&&. allBad ["use 1", "use 0 C", "use 1 c", "use 1 None", "use 1 C C", "use 1 none C", "use 1 \"none\""]
+
+readsWarehouses :: Property
+readsWarehouses =
+  map readLine ["warehouse S-1", "receive A 2 S", "move A 2 S T", "ship 1", "ship 1 S", "orders sending", "orders waiting"]
+    === map Good [NewWarehouse "S-1", Receive "A" 2000 (Just "S"), Move "A" 2000 "S" "T", Ship 1 Nothing, Ship 1 (Just "S"), Orders (Just Sending), Orders (Just Waiting)]
+    .&&. allBad ["warehouse", "warehouse s", "warehouse \"S\"", "warehouse S T", "receive A 2 s", "receive A 2 S T", "move A 2 S", "move A 0 S T", "move A 2 S t", "move A 2 S T U", "ship 1 s", "ship 1 S T"]
+
+readsReturns :: Property
+readsReturns =
+  map readLine ["return 1 A 2", "return 1 A 2 S"] === map Good [Return 1 "A" 2000 Nothing, Return 1 "A" 2000 (Just "S")]
+    .&&. allBad ["return 1 A", "return 0 A 1", "return 1 a 1", "return 1 A 0", "return 1 A 1 s", "return 1 A 1 S T", "return 1 \"A\" 1"]
+
+readsAccounts :: Property
+readsAccounts =
+  map readLine ["pay Bo 1.00", "pay \"Ana Paz\" 0.05", "balance \"Ana Paz\"", "customers", "limit Bo 0.00", "limit \"none\" none"]
+    === map Good [Pay "Bo" 100, Pay "Ana Paz" 5, Balance "Ana Paz", Customers, Limit "Bo" (Just 0), Limit "none" Nothing]
+    .&&. allBad ["pay Bo", "pay Bo 0.00", "pay Bo 1", "pay Ana Paz 1.00", "pay Bo \"1.00\"", "balance", "balance Ana Paz", "customers Bo", "limit Bo", "limit Bo None", "limit Bo \"none\"", "limit Bo 1", "limit Bo none 1"]
+
+refusesOtherForms :: Property
+refusesOtherForms = allBad
+  ["stock 1", "Stock", "orders open", "orders draft placed", "order", "order Ana Paz", "add 1 A", "add 1 A 1 1", "remove 1", "ship", "cancel 1 1", "show", "\tstock", "what"]
+
+amountsComeBack :: NonNegative Int -> Property
+amountsComeBack (NonNegative n) = readAmount (showAmount n) === Just n
+
+allBad :: [String] -> Property
+allBad ls = [(l, readLine l) | l <- ls] === [(l, Bad) | l <- ls]

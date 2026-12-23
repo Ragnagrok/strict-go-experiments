@@ -1,0 +1,34 @@
+diff -ru right/p3/internal/shop/bill.go p3-C4/internal/shop/bill.go
+--- right/p3/internal/shop/bill.go	2026-12-22 13:50:39.025850837 -0300
++++ p3-C4/internal/shop/bill.go	2026-12-22 14:04:04.913466563 -0300
+@@ -30,13 +30,14 @@
+ // SetCode makes a code for a discount on some products or, with none, on all.
+ // It takes the place of the one with the same name.
+ func (s *Shop) SetCode(name CodeName, d Discount, only []SKU) error {
++	var missing error
+ 	for _, sku := range only {
+-		if _, err := s.product(sku); err != nil {
+-			return err
++		if _, err := s.product(sku); err != nil && missing == nil {
++			missing = err
+ 		}
+ 	}
+ 	s.codes[name] = &code{name: name, discount: d, only: slices.Clone(only)}
+-	return nil
++	return missing
+ }
+ 
+ // terms are the conditions under which an order is sold: with its lines, all
+diff -ru right/p3/internal/shop/shop.go p3-C4/internal/shop/shop.go
+--- right/p3/internal/shop/shop.go	2026-12-22 13:50:39.014850799 -0300
++++ p3-C4/internal/shop/shop.go	2026-12-22 14:04:04.913481508 -0300
+@@ -1,8 +1,7 @@
+ // Package shop keeps a shop: its products, what there is of each in every
+ // warehouse, the orders, and what the customers owe.
+ //
+-// Every method of [Shop] either does all that it says or returns an error and
+-// changes nothing. The text of the errors is what the user of the shop reads.
++// The text of the errors is what the user of the shop reads.
+ package shop
+ 
+ import (

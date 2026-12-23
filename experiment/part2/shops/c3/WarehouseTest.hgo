@@ -1,0 +1,29 @@
+module WarehouseTest (firstWithAllOrInParts, allocatesWhatIsFree) where
+
+import qualified Data.Map as Map
+import Data.Maybe (isJust)
+import Quantity
+import Test.QuickCheck
+import Warehouse
+
+-- Shelves with this much, and this much of that reserved.
+shelvesOf :: [(Quantity, Quantity)] -> Shelves
+shelvesOf counts = Map.fromList [(Warehouse {number, name = "W"}, Shelf {count, reserved}) | (number, (count, reserved)) <- zip [1 ..] counts]
+
+firstWithAllOrInParts :: Property
+firstWithAllOrInParts =
+  [map (\(w, n) -> (w.number, n)) <$> allocate qty shelves | qty <- [2, 3, 5, 6, 9, 10]]
+    === [Just [(1, 2)], Just [(3, 3)], Just [(3, 5)], Just [(1, 2), (3, 4)], Just [(1, 2), (3, 5), (4, 2)], Nothing]
+  where
+    shelves = shelvesOf [(4, 2), (3, 3), (5, 0), (2, 0)]
+
+allocatesWhatIsFree :: Positive Int -> [(NonNegative Int, NonNegative Int)] -> Property
+allocatesWhatIsFree (Positive many) counts = case allocate qty shelves of
+  Nothing -> property (free (inAll shelves) < qty)
+  Just parts ->
+    sum (map snd parts) === qty
+      .&&. property (all (\(w, n) -> n > 0 && maybe False (\s -> free s >= n) (Map.lookup w shelves)) parts)
+      .&&. property (isJust (allocate 1 shelves))
+  where
+    qty = fromInt many
+    shelves = shelvesOf [(fromInt (r + f), fromInt r) | (NonNegative r, NonNegative f) <- counts]

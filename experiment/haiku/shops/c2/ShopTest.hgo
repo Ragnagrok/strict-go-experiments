@@ -1,0 +1,272 @@
+-- What the shop answers, as the spec gives it: the examples, the errors, and what holds for any numbers.
+module ShopTest
+  ( saysNothing
+  , saysNothingForBlanksAndComments
+  , answersTheExample
+  , saysWhatIsWrong
+  , saysBadCommands
+  , stockIsSorted
+  , addingAddsUp
+  , receivingAdds
+  , billsAsInTheChanges
+  , pricesStayAsTheyWere
+  , saysWhatIsWrongWithCodes
+  ) where
+
+import Shop
+import Test.QuickCheck
+
+saysNothing :: Property
+saysNothing = run "" === ""
+
+saysNothingForBlanksAndComments :: Property
+saysNothingForBlanksAndComments = run "\n   \n# a comment\n   # another\n" === ""
+
+answersTheExample :: Property
+answersTheExample =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50"
+    , "product PEN \"Blue pen\" 2.00"
+    , "receive APPLE 10"
+    , "receive PEN 5"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 2"
+    , "add 1 PEN 1"
+    , "add 1 APPLE 1"
+    , "show 1"
+    , "place 1"
+    , "stock"
+    , "orders"
+    , "ship 1"
+    , "stock"
+    , "show 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Ana Paz: draft"
+    , "  3 x APPLE Red apple 1.50 = 4.50"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "total 6.50"
+    , "APPLE 10 (3 reserved)"
+    , "PEN 5 (1 reserved)"
+    , "1 Ana Paz placed 6.50"
+    , "parcel 1 from MAIN: 3 APPLE, 1 PEN"
+    , "APPLE 7"
+    , "PEN 4"
+    , "order 1 Ana Paz: shipped"
+    , "  3 x APPLE Red apple 1.50 = 4.50"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "total 6.50"
+    , "parcel 1 from MAIN: 3 APPLE, 1 PEN"
+    ]
+
+-- Each change that cannot be made says why, in the order the spec gives, and changes nothing.
+saysWhatIsWrong :: Property
+saysWhatIsWrong =
+  run (unlines
+    [ "order Bo"
+    , "place 1"
+    , "product APPLE Apple 0.50"
+    , "add 1 APPLE 2"
+    , "place 1"
+    , "receive APPLE 2"
+    , "place 1"
+    , "place 1"
+    , "add 1 APPLE 1"
+    , "remove 1 APPLE"
+    , "remove 1 PEN"
+    , "ship 2"
+    , "cancel 1"
+    , "ship 1"
+    , "stock"
+    , "add 9 APPLE 1"
+    , "add 1 PEN 1"
+    , "receive PEN 1"
+    ])
+  === unlines
+    [ "order 1"
+    , "error: order 1 is empty"
+    , "order 1 waits for APPLE"
+    , "order 1 placed"
+    , "error: order 1 is placed"
+    , "error: order 1 is placed"
+    , "error: order 1 is placed"
+    , "error: order 1 is placed"
+    , "error: order 1 is placed"
+    , "error: no order 2"
+    , "error: order 1 is cancelled"
+    , "APPLE 2"
+    , "error: no order 9"
+    , "error: no product PEN"
+    , "error: no product PEN"
+    ]
+
+-- Lines of no command form are bad commands, whatever else they look like.
+saysBadCommands :: Property
+saysBadCommands = run (unlines inputs) === unlines (map (const "error: bad command") inputs)
+  where
+    inputs =
+      [ "Stock"
+      , "product APPLE Apple 1.00 extra"
+      , "product apple Apple 1.00"
+      , "product APPLE Apple 0.00"
+      , "product APPLE \"\" 1.00"
+      , "product \"APPLE\" Apple 1.00"
+      , "order \"A\"B\""
+      , "order Ana\""
+      , "show 01"
+      , "show 0"
+      , "orders shipping"
+      , "orders placed extra"
+      , "add 1 APPLE 0"
+      , "receive APPLE 1000000"
+      , "ship \"1\""
+      , "show x"
+      ]
+
+stockIsSorted :: Property
+stockIsSorted =
+  run "product T-SHIRT2 Tee 5.00\nproduct PEN Pen 1.00\nproduct APPLE Apple 0.50\nstock\n"
+    === "APPLE 0\nPEN 0\nT-SHIRT2 0\n"
+
+-- Adding the same SKU again adds to its line, and the total follows.
+addingAddsUp :: Positive Int -> Positive Int -> Property
+addingAddsUp (Positive a) (Positive b) = a < 500000 && b < 500000 ==>
+  run (unlines ["product PEN Pen 1.00", "order Ana", "add 1 PEN " ++ show a, "add 1 PEN " ++ show b, "show 1"])
+    === unlines
+      [ "order 1"
+      , "order 1 Ana: draft"
+      , "  " ++ n ++ " x PEN Pen 1.00 = " ++ n ++ ".00"
+      , "total " ++ n ++ ".00"
+      ]
+  where
+    n = show (a + b)
+
+-- What is received adds up on the shelves.
+receivingAdds :: Positive Int -> Positive Int -> Property
+receivingAdds (Positive a) (Positive b) = a < 500000 && b < 500000 ==>
+  run (unlines ["product PEN Pen 1.00", "receive PEN " ++ show a, "receive PEN " ++ show b, "stock"])
+    === "PEN " ++ show (a + b) ++ "\n"
+
+-- The example of the changes: a bulk price, a code and two rates, the draft and the placed order.
+billsAsInTheChanges :: Property
+billsAsInTheChanges =
+  run (unlines
+    [ "product APPLE \"Red apple\" 1.50 10%"
+    , "product PEN \"Blue pen\" 2.00 21%"
+    , "bulk APPLE 12 1.25"
+    , "code SPRING 10%"
+    , "receive APPLE 20"
+    , "receive PEN 5"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 12"
+    , "add 1 PEN 1"
+    , "use 1 SPRING"
+    , "show 1"
+    , "place 1"
+    , "show 1"
+    , "orders"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 1 Ana Paz: draft"
+    , "  12 x APPLE Red apple 1.25 = 15.00"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "code SPRING -1.70"
+    , "net 15.30"
+    , "tax 10% 1.35"
+    , "tax 21% 0.38"
+    , "total 17.03"
+    , "order 1 Ana Paz: placed"
+    , "  12 x APPLE Red apple 1.25 = 15.00"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "code SPRING -1.70"
+    , "net 15.30"
+    , "tax 10% 1.35"
+    , "tax 21% 0.38"
+    , "total 17.03"
+    , "1 Ana Paz placed 17.03"
+    ]
+
+-- A placed order keeps the names, prices, bulk prices, rates and code of its moment; a draft has today's.
+pricesStayAsTheyWere :: Property
+pricesStayAsTheyWere =
+  run (unlines
+    [ "product PEN Pen 2.00 10%"
+    , "receive PEN 5"
+    , "code SPRING 50%"
+    , "order Ana"
+    , "add 1 PEN 1"
+    , "use 1 SPRING"
+    , "place 1"
+    , "order Bo"
+    , "add 2 PEN 1"
+    , "product PEN \"Pen plus\" 3.00"
+    , "show 1"
+    , "show 2"
+    , "orders"
+    ])
+  === unlines
+    [ "order 1"
+    , "order 2"
+    , "order 1 Ana: placed"
+    , "  1 x PEN Pen 2.00 = 2.00"
+    , "code SPRING -1.00"
+    , "net 1.00"
+    , "tax 10% 0.10"
+    , "total 1.10"
+    , "order 2 Bo: draft"
+    , "  1 x PEN Pen plus 3.00 = 3.00"
+    , "total 3.00"
+    , "1 Ana placed 1.10"
+    , "2 Bo draft 3.00"
+    ]
+
+-- A code is for the products it names; a missing code or product is said by name, and a placed order keeps its code.
+saysWhatIsWrongWithCodes :: Property
+saysWhatIsWrongWithCodes =
+  run (unlines
+    [ "product APPLE Apple 1.00"
+    , "code SPRING 10% APPLE PEN"
+    , "code SPRING 10% APPLE"
+    , "code TEN 1.00 PEAR"
+    , "use 1 SPRING"
+    , "order Ana"
+    , "use 1 NOPE"
+    , "use 7 SPRING"
+    , "product PEN Pen 1.00"
+    , "receive APPLE 5"
+    , "receive PEN 5"
+    , "add 1 APPLE 2"
+    , "add 1 PEN 1"
+    , "use 1 SPRING"
+    , "show 1"
+    , "place 1"
+    , "use 1 SPRING"
+    , "use 1 NOPE"
+    , "use 1 none"
+    , "show 1"
+    ])
+  === unlines
+    [ "error: no product PEN"
+    , "error: no product PEAR"
+    , "error: no order 1"
+    , "order 1"
+    , "error: no code NOPE"
+    , "error: no order 7"
+    , "order 1 Ana: draft"
+    , "  2 x APPLE Apple 1.00 = 2.00"
+    , "  1 x PEN Pen 1.00 = 1.00"
+    , "code SPRING -0.20"
+    , "net 2.80"
+    , "total 2.80"
+    , "error: order 1 is placed"
+    , "error: no code NOPE"
+    , "error: order 1 is placed"
+    , "order 1 Ana: placed"
+    , "  2 x APPLE Apple 1.00 = 2.00"
+    , "  1 x PEN Pen 1.00 = 1.00"
+    , "code SPRING -0.20"
+    , "net 2.80"
+    , "total 2.80"
+    ]

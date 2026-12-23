@@ -1,0 +1,85 @@
+diff -ru right/p3/internal/shop/bill.go p3-A1/internal/shop/bill.go
+--- right/p3/internal/shop/bill.go	2026-12-22 13:50:39.025850837 -0300
++++ p3-A1/internal/shop/bill.go	2026-12-22 14:04:04.912998929 -0300
+@@ -48,9 +48,10 @@
+ 
+ // offer is how a product is sold in an order.
+ type offer struct {
+-	name  string
+-	price Money
+-	tax   Percent
++	name     string
++	price    Money
++	tax      Percent
++	discount Money // what the code takes from its line
+ }
+ 
+ // termsToday are the terms of a draft as the shop is now.
+@@ -60,9 +61,27 @@
+ 		p := l.product
+ 		t.offers[p.sku] = offer{name: p.name, price: p.priceFor(l.qty), tax: p.tax}
+ 	}
++	if t.code != nil {
++		t.countDiscounts(o.lines)
++	}
+ 	return t
+ }
+ 
++// countDiscounts counts what the code takes from each of these lines.
++func (t terms) countDiscounts(lines []*line) {
++	var taken Money
++	for _, l := range lines {
++		sku := l.product.sku
++		if !t.code.isFor(sku) {
++			continue
++		}
++		offer := t.offers[sku]
++		offer.discount = t.code.discount.from(l.qty.cost(offer.price), taken)
++		taken += offer.discount
++		t.offers[sku] = offer
++	}
++}
++
+ // Bill is what an order costs, and why.
+ type Bill struct {
+ 	Lines    []BillLine
+@@ -114,18 +133,14 @@
+ 		sku := l.product.sku
+ 		offer := t.offers[sku]
+ 		cost := l.qty.cost(offer.price)
+-		var discount Money
+-		if t.code != nil && t.code.isFor(sku) {
+-			discount = t.code.discount.from(cost, b.Discount)
+-		}
+-		net := cost - discount
++		net := cost - offer.discount
+ 		tax := offer.tax.of(net)
+ 
+ 		b.Lines = append(b.Lines, BillLine{
+ 			SKU: sku, Unit: l.product.unit, Name: offer.name, Qty: l.qty,
+ 			Price: offer.price, Cost: cost, Net: net, Tax: tax,
+ 		})
+-		b.Discount += discount
++		b.Discount += offer.discount
+ 		b.Net += net
+ 		b.Total += net + tax
+ 		if offer.tax > 0 {
+diff -ru right/p3/internal/shop/order.go p3-A1/internal/shop/order.go
+--- right/p3/internal/shop/order.go	2026-12-22 13:50:39.025005693 -0300
++++ p3-A1/internal/shop/order.go	2026-12-22 14:04:04.913043480 -0300
+@@ -350,12 +350,14 @@
+ 	}
+ }
+ 
+-// keepSent leaves in the order only what has been sent.
++// keepSent leaves in the order only what has been sent, and counts again what
++// the code takes from it.
+ func (o *order) keepSent() {
+ 	o.lines = slices.DeleteFunc(o.lines, func(l *line) bool { return l.sent == 0 })
+ 	for _, l := range o.lines {
+ 		l.qty = l.sent
+ 	}
++	o.fixed.countDiscounts(o.lines)
+ }
+ 
+ func (o *order) hasReturns() bool {

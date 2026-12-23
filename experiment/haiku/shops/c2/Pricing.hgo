@@ -1,0 +1,95 @@
+-- The money of an order: what a line costs at its quantity, what a code takes off, the net, and the taxes of each rate.
+module Pricing
+  ( Discount (..)
+  , Deal (..)
+  , Priced (..)
+  , Bill (..)
+  , lineCost
+  , lineNets
+  , lineGrosses
+  , percentOf
+  , shareOf
+  , unitPrice
+  , settle
+  ) where
+
+import Data.List (nub, sort)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import qualified Data.Set as Set
+import Data.Set (Set)
+import Model
+
+-- What a code takes: a percent of each line it is for, or an amount taken from those lines, in order.
+data Discount = ByPercent Integer | ByAmount Cents
+  deriving (Eq, Show)
+
+-- A code: its name, its discount, and the SKUs it is for (Nothing: all of them).
+data Deal = Deal {dealCode :: Code, dealDiscount :: Discount, dealFor :: Maybe (Set Sku)}
+  deriving (Eq, Show)
+
+-- A line of an order at the price it has: its SKU, its name, the price of one, its tax rate and its quantity, in thousandths.
+data Priced = Priced {pSku :: Sku, pName :: Name, pUnit :: Cents, pRate :: Percent, pQty :: Integer}
+  deriving (Eq, Show)
+
+-- What an order comes to: its code with what it takes in all, its net, the taxes of each rate from the lowest
+-- (no 0%), and the total, which is the net and the taxes.
+data Bill = Bill {billCode :: Maybe (Code, Cents), billNet :: Cents, billTaxes :: [(Percent, Cents)], billTotal :: Cents}
+  deriving (Eq, Show)
+
+-- The price of one, when the line has this many: that of the largest bulk quantity that it reaches, else the base price.
+unitPrice :: Cents -> Map Integer Cents -> Integer -> Cents
+unitPrice base bulks q = maybe base snd (Map.lookupLE q bulks)
+
+-- What a line costs, rounded to the cent, a half up: the quantity in thousandths by the price of one.
+lineCost :: Priced -> Cents
+lineCost l = ((l.pQty) * (l.pUnit) + 500) `div` 1000
+
+-- A percent of an amount in cents, with half a cent rounded up.
+percentOf :: Integer -> Cents -> Cents
+percentOf p c = (c * p + 50) `div` 100
+
+-- The part of an amount in cents that x of n are, rounded to the cent, a half up. x and n are quantities of the same
+-- kind, in thousandths, and n is not 0.
+shareOf :: Cents -> Integer -> Integer -> Cents
+shareOf c x n = (2 * c * x + n) `div` (2 * n)
+
+-- What the code takes off each line, in the order of the lines.
+discountsOf :: Maybe Deal -> [Priced] -> [Cents]
+discountsOf Nothing ls = map (const 0) ls
+discountsOf (Just d) ls = case d.dealDiscount of
+  ByPercent p -> [if applies d l then percentOf p (lineCost l) else 0 | l <- ls]
+  ByAmount a -> spend a [(applies d l, lineCost l) | l <- ls]
+
+applies :: Deal -> Priced -> Bool
+applies d l = maybe True (Set.member (l.pSku)) (d.dealFor)
+
+-- An amount taken from the lines that it is for, each one as much as it costs, until the amount is used up.
+spend :: Cents -> [(Bool, Cents)] -> [Cents]
+spend _ [] = []
+spend left ((False, _) : rest) = 0 : spend left rest
+spend left ((True, c) : rest) = let t = min left c in t : spend (left - t) rest
+
+-- What each line of an order is left with after its share of the code: its net, in the order of the lines.
+lineNets :: Maybe Deal -> [Priced] -> [Cents]
+lineNets deal ls = zipWith (\l d -> lineCost l - d) ls (discountsOf deal ls)
+
+-- What each line comes to with its tax: its net and the percent of it that is its rate, rounded to the cent.
+lineGrosses :: Maybe Deal -> [Priced] -> [Cents]
+lineGrosses deal ls = [n + percentOf (l.pRate) n | (l, n) <- zip ls (lineNets deal ls)]
+
+-- The bill of the lines of an order, with its code (if it has one) taken off. The tax of each line is its rate on its
+-- own net, rounded to the cent; the tax of a rate is the sum of those of its lines.
+settle :: Maybe Deal -> [Priced] -> Bill
+settle deal ls = Bill
+  { billCode = fmap (\d -> (d.dealCode, sum ds)) deal
+  , billNet = net
+  , billTaxes = taxes
+  , billTotal = net + sum (map snd taxes)
+  }
+  where
+    ds = discountsOf deal ls
+    nets = lineNets deal ls
+    net = sum nets
+    rates = sort (nub (filter (/= 0) (map (.pRate) ls)))
+    taxes = [(r, sum [percentOf r n | (l, n) <- zip ls nets, (l.pRate) == r]) | r <- rates]

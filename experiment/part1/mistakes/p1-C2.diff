@@ -1,0 +1,12 @@
+diff -ru right/p1/Command.hgo p1-C2/Command.hgo
+--- right/p1/Command.hgo	2026-12-22 13:50:50.025888524 -0300
++++ p1-C2/Command.hgo	2026-12-22 14:05:19.581262926 -0300
+@@ -52,7 +52,7 @@
+   [Plain "move", s, q, from, to] -> Move <$> sku s <*> quantity q <*> warehouse from <*> warehouse to
+   [Plain "stock"] -> Just ShowStock
+   [Plain "order", c] -> NewOrder <$> name c
+-  [Plain "add", o, s, q] -> Add <$> orderId o <*> sku s <*> quantity q
++  [Plain "add", o, s, q] -> Add <$> orderId o <*> sku s <*> pure (quantity q)
+   [Plain "remove", o, s] -> Remove <$> orderId o <*> sku s
+   [Plain "use", o, c] -> UseCode <$> orderId o <*> orNone codeName c
+   [Plain "place", o] -> Place <$> orderId o

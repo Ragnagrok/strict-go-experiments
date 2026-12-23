@@ -1,0 +1,36 @@
+-- The commands of docs/accounts.md.
+module Commands.Accounts (pay, setLimit, balanceLines, customerLines, writeBalance) where
+
+import Commands.Checks
+import Commands.Problem
+import qualified Data.Map as Map
+import Shop.Amounts
+import Shop.Names
+import Shop.State
+
+pay :: Customer -> Money -> Shop -> Outcome
+pay customer money shop = do
+  account <- findAccount shop customer
+  silently (putAccount customer account {balance = account.balance - money} shop)
+
+setLimit :: Customer -> Maybe Money -> Shop -> Outcome
+setLimit customer limit shop = do
+  account <- findAccount shop customer
+  silently (putAccount customer account {limit} shop)
+
+balanceLines :: Customer -> Shop -> Either Problem [String]
+balanceLines customer shop = do
+  account <- findAccount shop customer
+  Right [balanceLine customer account]
+
+customerLines :: Shop -> [String]
+customerLines shop = map (uncurry balanceLine) (Map.toList shop.accounts)
+
+balanceLine :: Customer -> Account -> String
+balanceLine customer account = customer.text ++ " " ++ writeBalance account
+
+writeBalance :: Account -> String
+writeBalance account = case compare account.balance 0 of
+  GT -> "owes " ++ writeMoney account.balance
+  EQ -> "owes nothing"
+  LT -> "is owed " ++ writeMoney (negate account.balance)

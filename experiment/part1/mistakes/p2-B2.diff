@@ -1,0 +1,21 @@
+diff -ru right/p2/internal/shop/bill.go p2-B2/internal/shop/bill.go
+--- right/p2/internal/shop/bill.go	2026-12-22 13:50:54.609904230 -0300
++++ p2-B2/internal/shop/bill.go	2026-12-22 14:04:25.402186056 -0300
+@@ -13,7 +13,7 @@
+ // NoCode is the name that an order without a code has in its place.
+ const NoCode CodeName = ""
+ 
+-// Code is a discount, and the products that it is for: all, if it names none.
++// Code is a discount, and the products that it is for.
+ type Code struct {
+ 	Name     CodeName
+ 	Discount Discount
+@@ -25,7 +25,7 @@
+ }
+ 
+ func (c Code) isFor(sku SKU) bool {
+-	return len(c.SKUs) == 0 || slices.Contains(c.SKUs, sku)
++	return slices.Contains(c.SKUs, sku)
+ }
+ 
+ // Discount is what a code takes from the lines that it is for.

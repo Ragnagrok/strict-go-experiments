@@ -1,0 +1,110 @@
+-- The reports of docs/reports.md, all of them from what the shop has now.
+module Commands.Reports (reportLines) where
+
+import Commands.Accounts (writeBalance)
+import Commands.Command (Report (..))
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Shop.Amounts
+import Shop.Billing
+import Shop.Names
+import Shop.Order
+import Shop.Purchase
+import Shop.State
+import qualified Shop.Stock as Stock
+
+reportLines :: Report -> Shop -> [String]
+reportLines = \case
+  Sales -> salesLines
+  Margin -> marginLines
+  Value -> valueLines
+  Taxes -> taxLines
+  Short -> shortLines
+  Customers -> customerLines
+
+-- What was sold of a product: how much, for how much, and for how much without the tax.
+data Sold = Sold {quantity :: Quantity, paid :: Money, net :: Money}
+
+together :: Sold -> Sold -> Sold
+together a b = Sold {quantity = a.quantity + b.quantity, paid = a.paid + b.paid, net = a.net + b.net}
+
+-- Of each product of which some was ever sent, in all the orders.
+soldProducts :: Shop -> [(Sku, Product, Sold)]
+soldProducts shop = [(sku, p, sold) | (sku, sold) <- Map.toList bySku, Just p <- [Map.lookup sku shop.products]]
+  where
+    bySku = Map.fromListWith together (concatMap soldIn (Map.elems shop.orders))
+
+soldIn :: Order -> [(Sku, Sold)]
+soldIn order = case order.phase of
+  Active bill dispatch ->
+    [ (l.item.sku, Sold {quantity = sent - back.quantity, paid = less paidFor, net = less netOf})
+    | l <- bill.lines
+    , let sent = sentOf dispatch l.item.sku
+          back = returnedOf dispatch l.item.sku
+          less amount = partOf amount l sent - partOf amount l back.quantity
+    , sent > 0
+    ]
+  _ -> []
+
+salesLines :: Shop -> [String]
+salesLines shop =
+  [unwords [sku.text, writeQuantity p.measure sold.quantity, writeMoney sold.paid] | (sku, p, sold) <- products]
+    ++ ["total " ++ writeMoney (sum [sold.paid | (_, _, sold) <- products])]
+  where
+    products = soldProducts shop
+
+marginLines :: Shop -> [String]
+marginLines shop =
+  [ sku.text ++ " " ++ writeQuantity p.measure sold.quantity ++ " sold for " ++ writeMoney sold.net ++ ", cost "
+      ++ maybe "unknown" (against sold.net . costOf sold.quantity) p.cost
+  | (sku, p, sold) <- soldProducts shop
+  ]
+  where
+    against net cost = writeMoney cost ++ ", margin " ++ writeMoney (net - cost)
+
+valueLines :: Shop -> [String]
+valueLines shop =
+  [unwords [sku.text, writeQuantity p.measure held, maybe "unknown" writeMoney worth] | (sku, p, held, worth) <- there]
+    ++ ["total " ++ writeMoney (sum [money | (_, _, _, Just money) <- there]) ++ if unknown > 0 then ", without " ++ show unknown else ""]
+  where
+    there =
+      [ (sku, p, held, costOf held <$> p.cost)
+      | (sku, p) <- Map.toList shop.products
+      , let held = (Stock.total p.stock).held
+      , held > 0
+      ]
+    unknown = length [sku | (sku, _, _, Nothing) <- there]
+
+taxLines :: Shop -> [String]
+taxLines shop = [unwords [writePercent rate, writeMoney nets, writeMoney taxed] | (rate, (nets, taxed)) <- Map.toList byRate]
+  where
+    byRate =
+      Map.fromListWith
+        (\(n, t) (nets, taxed) -> (n + nets, t + taxed))
+        [(l.item.rate, (netOf l, l.tax)) | order <- Map.elems shop.orders, Just bill <- [owedBill order], l <- bill.lines]
+
+shortLines :: Shop -> [String]
+shortLines shop =
+  [ sku.text ++ " " ++ write free ++ " free, " ++ write onItsWay ++ " coming, minimum " ++ write least
+  | (sku, p) <- Map.toList shop.products
+  , Just least <- [p.minimum]
+  , let free = Stock.totalFree p.stock
+        onItsWay = Map.findWithDefault 0 sku comingBySku
+        write = writeQuantity p.measure
+  , free + onItsWay < least
+  ]
+  where
+    comingBySku = Map.fromListWith (+) [(purchase.sku, coming purchase) | purchase <- Map.elems shop.purchases]
+
+customerLines :: Shop -> [String]
+customerLines shop =
+  [ customer.text ++ " " ++ show (count customer orders) ++ " orders, " ++ show (count customer open) ++ " open, " ++ writeBalance account
+  | (customer, account) <- Map.toList shop.accounts
+  ]
+  where
+    orders = perCustomer (Map.elems shop.orders)
+    open = perCustomer (filter isOpen (Map.elems shop.orders))
+    count customer = Map.findWithDefault 0 customer
+
+perCustomer :: [Order] -> Map Customer Int
+perCustomer orders = Map.fromListWith (+) [(order.customer, 1) | order <- orders]

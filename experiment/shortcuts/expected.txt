@@ -1,0 +1,16 @@
+== Several agents at once (../parallel/log.txt)
+S: 216 s, cost 272k, thinking 72 s
+f1: plan and join 364 s (thinking 155), parts [95, 81, 173, 81] s, cost of a part 148k to 228k, all 4.1 times S
+f2: plan and join 261 s (thinking 115), parts [83, 72, 69, 67] s, cost of a part 136k to 150k, all 3.4 times S
+m1: plan and join 256 s (thinking 134), parts [76, 80, 80, 74] s, cost of a part 141k to 146k, all 3.4 times S
+m2: plan and join 259 s (thinking 128), parts [71, 71, 68, 54] s, cost of a part 119k to 140k, all 3.2 times S
+== A table of commands (../table/log.txt)
+seconds: T over A 1.12
+out: T over A 0.94
+cost: T over A 1.01
+think: T over A 1.11
+lines at the end, A [1442, 1332] T [945, 949]
+== A cheaper model, the sessions of Go (sessions.txt)
+haiku {'sessions': 10, 'seconds': 307.2, 'output': 78627.7, 'cost': 673954.9, 'usd': 0.193}
+opus {'sessions': 20, 'seconds': 118.75, 'output': 15519.4, 'cost': 196900, 'usd': 0.734}
+Haiku over Opus: seconds 2.6, output 5.1, cost 3.4, dollars 0.26 (Opus is 3.8 times Haiku)

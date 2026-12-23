@@ -1,0 +1,72 @@
+-- The commands of docs/purchases.md.
+module Commands.Purchases (addSupplier, buy, arrive, dropRest, purchaseLines) where
+
+import Commands.Checks
+import Commands.Problem
+import qualified Data.Map as Map
+import qualified Data.Set as Set
+import Shop.Amounts
+import Shop.Names
+import Shop.Purchase
+import Shop.State
+import qualified Shop.Stock as Stock
+import Shop.Stock (Reason (..))
+
+addSupplier :: Supplier -> Shop -> Outcome
+addSupplier supplier shop = do
+  Set.notMember supplier shop.suppliers `orElse` SupplierExists supplier
+  silently shop {suppliers = Set.insert supplier shop.suppliers}
+
+buy :: Supplier -> Sku -> Quantity -> Money -> Warehouse -> Shop -> Outcome
+buy supplier sku quantity cost warehouse shop = do
+  checkSupplier shop supplier
+  p <- findProduct shop sku
+  checkWarehouse shop warehouse
+  fits sku p.measure quantity
+  let n = PurchaseId (Map.size shop.purchases + 1)
+      purchase = Purchase {supplier, sku, quantity, cost, warehouse, arrived = 0, dropped = False}
+  Right (putPurchase n purchase shop, ["purchase " ++ show n.number])
+
+-- This much of it arrives or, with Nothing, all that has not yet. It is what the product costs from now on.
+arrive :: PurchaseId -> Maybe Quantity -> Shop -> Outcome
+arrive n some shop = do
+  purchase <- findPurchase shop n
+  p <- findProduct shop purchase.sku
+  forM_ some (fits purchase.sku p.measure)
+  checkComing n purchase
+  let left = coming purchase
+      quantity = fromMaybe left some
+  quantity <= left `orElse` OnlyLeft n p.measure left
+  putProduct purchase.sku p {cost = Just purchase.cost} shop
+    |> onStock purchase.sku (Stock.enter (ByArrive n) quantity purchase.warehouse)
+    |> putPurchase n purchase {arrived = purchase.arrived + quantity}
+    |> silently
+
+-- The drop command.
+dropRest :: PurchaseId -> Shop -> Outcome
+dropRest n shop = do
+  purchase <- findPurchase shop n
+  checkComing n purchase
+  silently (putPurchase n (if purchase.arrived == 0 then purchase {dropped = True} else purchase {quantity = purchase.arrived}) shop)
+
+checkComing :: PurchaseId -> Purchase -> Either Problem ()
+checkComing n purchase = coming purchase > 0 `orElse` PurchaseIs n (progress purchase)
+
+putPurchase :: PurchaseId -> Purchase -> Shop -> Shop
+putPurchase n purchase shop = shop {purchases = Map.insert n purchase shop.purchases}
+
+-- A line for each purchase, or for each one in this state.
+purchaseLines :: Maybe Progress -> Shop -> [String]
+purchaseLines only shop =
+  [ purchaseLine n purchase p.measure
+  | (n, purchase) <- Map.toList shop.purchases
+  , maybe True (== progress purchase) only
+  , Just p <- [Map.lookup purchase.sku shop.products]
+  ]
+
+purchaseLine :: PurchaseId -> Purchase -> Measure -> String
+purchaseLine n purchase measure =
+  unwords [show n.number, purchase.supplier.text, stateName now, writeQuantity measure purchase.quantity, purchase.sku.text, "at", writeMoney purchase.cost]
+    ++ if now == Arriving then " (" ++ writeQuantity measure purchase.arrived ++ " arrived)" else ""
+  where
+    now = progress purchase

@@ -1,0 +1,14 @@
+diff -ru right/p1/Shop.hgo p1-A4/Shop.hgo
+--- right/p1/Shop.hgo	2026-12-22 13:50:50.030888541 -0300
++++ p1-A4/Shop.hgo	2026-12-22 14:05:19.581099866 -0300
+@@ -60,7 +60,9 @@
+ itemOf :: Sku -> Quantity -> Product -> Item
+ itemOf sku quantity p = Item {sku, name = p.name, measure = p.measure, quantity, price, rate = p.rate}
+   where
+-    price = maybe p.price snd (Map.lookupLE quantity p.bulk)
++    price
++      | Map.null p.bulk = p.price
++      | otherwise = snd (Map.lookupLE quantity p.bulk)
+ 
+ -- Less than nothing is what the shop owes them.
+ owes :: Shop -> Account -> Money

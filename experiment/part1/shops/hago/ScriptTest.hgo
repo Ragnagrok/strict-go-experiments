@@ -1,0 +1,387 @@
+-- What scripts write, as the specification says, and what holds after any of them.
+module ScriptTest
+  ( ignoresBlanksAndComments
+  , ordersAndTheirErrors
+  , discountsAndTaxes
+  , amountsAreUsedUp
+  , pricesAreFixedWhenPlaced
+  , warehousesAndParcels
+  , cancelsWhatHasNotLeft
+  , returnsGiveBackAll
+  , accountsAndLimits
+  , kilos
+  , ordersWait
+  , errorsInOrder
+  , reservationsAddUp
+  ) where
+
+import Amounts
+import qualified Data.Map as Map
+import Names
+import Order
+import Script
+import Shop
+import qualified Stock
+import Test.QuickCheck
+
+-- What these lines write.
+writes :: [String] -> [String] -> Property
+writes script expected = lines (answer (unlines script)) === expected
+
+fruit :: [String]
+fruit = ["product APPLE \"Red apple\" 1.50", "product PEN \"Blue pen\" 2.00"]
+
+ignoresBlanksAndComments :: Property
+ignoresBlanksAndComments = writes ["", "   ", "# stock", "  # \"", "stock", "nothing"] ["error: bad command"]
+
+ordersAndTheirErrors :: Property
+ordersAndTheirErrors =
+  writes
+    ( fruit
+        ++ ["receive APPLE 10", "receive PEN 1", "order \"Ana Paz\"", "place 1", "add 1 APPLE 1", "add 1 PEN 1", "add 1 APPLE 1", "place 1"]
+        ++ ["show 1", "stock", "add 1 APPLE 1", "order Bo", "remove 2 PEN", "orders", "orders placed", "ship 2", "ship 1", "cancel 1", "stock", "cancel 2", "orders cancelled"]
+    )
+    [ "order 1"
+    , "error: order 1 is empty"
+    , "order 1 Ana Paz: placed"
+    , "  2 x APPLE Red apple 1.50 = 3.00"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "total 5.00"
+    , "APPLE 10 (2 reserved)"
+    , "PEN 1 (1 reserved)"
+    , "error: order 1 is placed"
+    , "order 2"
+    , "error: order 2 has no PEN"
+    , "1 Ana Paz placed 5.00"
+    , "2 Bo draft 0.00"
+    , "1 Ana Paz placed 5.00"
+    , "error: order 2 is draft"
+    , "parcel 1 from MAIN: 2 APPLE, 1 PEN"
+    , "error: order 1 is shipped"
+    , "APPLE 8"
+    , "PEN 0"
+    , "2 Bo cancelled 0.00"
+    ]
+
+discountsAndTaxes :: Property
+discountsAndTaxes =
+  writes
+    [ "product APPLE \"Red apple\" 1.50 10%"
+    , "product PEN \"Blue pen\" 2.00 21%"
+    , "bulk APPLE 10 1.30"
+    , "bulk APPLE 12 1.25"
+    , "bulk APPLE 20 1.00"
+    , "code SPRING 10%"
+    , "order \"Ana Paz\""
+    , "add 1 APPLE 12"
+    , "add 1 PEN 1"
+    , "use 1 SPRING"
+    , "show 1"
+    , "use 1 none"
+    , "remove 1 PEN"
+    , "product APPLE Apple 1.50"
+    , "show 1"
+    ]
+    [ "order 1"
+    , "order 1 Ana Paz: draft"
+    , "  12 x APPLE Red apple 1.25 = 15.00"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "code SPRING -1.70"
+    , "net 15.30"
+    , "tax 10% 1.35"
+    , "tax 21% 0.38"
+    , "total 17.03"
+    , "order 1 Ana Paz: draft"
+    , "  12 x APPLE Apple 1.25 = 15.00"
+    , "total 15.00"
+    ]
+
+amountsAreUsedUp :: Property
+amountsAreUsedUp =
+  writes
+    ( fruit
+        ++ ["product CUP Cup 3.00", "code OFF 4.00 PEN CUP", "order A", "add 1 APPLE 1", "add 1 PEN 1", "add 1 CUP 1", "use 1 OFF", "show 1"]
+        ++ ["remove 1 PEN", "remove 1 CUP", "show 1"]
+    )
+    [ "order 1"
+    , "order 1 A: draft"
+    , "  1 x APPLE Red apple 1.50 = 1.50"
+    , "  1 x PEN Blue pen 2.00 = 2.00"
+    , "  1 x CUP Cup 3.00 = 3.00"
+    , "code OFF -4.00"
+    , "net 2.50"
+    , "total 2.50"
+    , "order 1 A: draft"
+    , "  1 x APPLE Red apple 1.50 = 1.50"
+    , "code OFF -0.00"
+    , "net 1.50"
+    , "total 1.50"
+    ]
+
+pricesAreFixedWhenPlaced :: Property
+pricesAreFixedWhenPlaced =
+  writes
+    ( fruit
+        ++ ["receive PEN 1", "code C 50%"]
+        ++ concat [["order A", "add " ++ n ++ " PEN 1", "use " ++ n ++ " C"] | n <- ["1", "2", "3", "4"]]
+        ++ ["place 1", "cancel 2", "place 3", "product PEN Pen 4.00", "code C 25%", "orders"]
+    )
+    ["order 1", "order 2", "order 3", "order 4", "order 3 waits for PEN", "1 A placed 1.00", "2 A cancelled 1.00", "3 A waiting 1.00", "4 A draft 3.00"]
+
+warehousesAndParcels :: Property
+warehousesAndParcels =
+  writes
+    ( fruit
+        ++ ["warehouse SOUTH", "warehouse SOUTH", "warehouse MAIN", "warehouse EAST"]
+        ++ ["receive APPLE 6", "receive APPLE 4 SOUTH", "receive PEN 5 SOUTH", "order A", "add 1 APPLE 8", "add 1 PEN 5", "place 1", "stock"]
+        ++ ["move APPLE 1 MAIN SOUTH", "move APPLE 2 SOUTH EAST", "move APPLE 3 SOUTH EAST"]
+        ++ ["ship 1 EAST", "ship 1 SOUTH", "orders sending", "ship 1 SOUTH", "ship 1", "show 1", "stock", "ship 1 WEST", "ship 1 MAIN"]
+    )
+    [ "error: warehouse SOUTH exists"
+    , "error: warehouse MAIN exists"
+    , "order 1"
+    , "APPLE 10 (8 reserved)"
+    , "  MAIN 6 (6 reserved)"
+    , "  SOUTH 4 (2 reserved)"
+    , "PEN 5 (5 reserved)"
+    , "  SOUTH 5 (5 reserved)"
+    , "error: not enough APPLE in MAIN"
+    , "error: not enough APPLE in SOUTH"
+    , "error: order 1 has nothing in EAST"
+    , "parcel 1 from SOUTH: 2 APPLE, 5 PEN"
+    , "1 A sending 22.00"
+    , "error: order 1 has nothing in SOUTH"
+    , "parcel 2 from MAIN: 6 APPLE"
+    , "order 1 A: shipped"
+    , "  8 x APPLE Red apple 1.50 = 12.00"
+    , "  5 x PEN Blue pen 2.00 = 10.00"
+    , "total 22.00"
+    , "parcel 1 from SOUTH: 2 APPLE, 5 PEN"
+    , "parcel 2 from MAIN: 6 APPLE"
+    , "APPLE 2"
+    , "  EAST 2"
+    , "PEN 0"
+    , "error: no warehouse WEST"
+    , "error: order 1 is shipped"
+    ]
+
+cancelsWhatHasNotLeft :: Property
+cancelsWhatHasNotLeft =
+  writes
+    [ "product A A 1.00 10%"
+    , "product B B 2.00"
+    , "bulk A 5 0.80"
+    , "warehouse W"
+    , "receive A 3"
+    , "receive A 4 W"
+    , "receive B 1 W"
+    , "code C 3.00"
+    , "order X"
+    , "add 1 A 6"
+    , "add 1 B 1"
+    , "use 1 C"
+    , "place 1"
+    , "ship 1 MAIN"
+    , "balance X"
+    , "cancel 1"
+    , "show 1"
+    , "stock"
+    , "balance X"
+    ]
+    [ "order 1"
+    , "parcel 1 from MAIN: 3 A"
+    , "X owes 3.98"
+    , "order 1 X: shipped"
+    , "  3 x A A 0.80 = 2.40"
+    , "code C -2.40"
+    , "net 0.00"
+    , "tax 10% 0.00"
+    , "total 0.00"
+    , "parcel 1 from MAIN: 3 A"
+    , "A 4"
+    , "  W 4"
+    , "B 1"
+    , "  W 1"
+    , "X owes nothing"
+    ]
+
+returnsGiveBackAll :: Property
+returnsGiveBackAll =
+  writes
+    [ "product A A 1.00"
+    , "product B B 1.00"
+    , "receive A 3"
+    , "code C 2.00"
+    , "order X"
+    , "add 1 A 3"
+    , "use 1 C"
+    , "place 1"
+    , "return 1 A 1"
+    , "ship 1"
+    , "return 1 A 1"
+    , "return 1 A 1"
+    , "return 1 A 2"
+    , "return 1 B 1"
+    , "return 1 A 1 W"
+    , "return 1 A 1"
+    , "show 1"
+    , "stock"
+    , "cancel 1"
+    , "customers"
+    ]
+    [ "order 1"
+    , "error: order 1 is placed"
+    , "parcel 1 from MAIN: 3 A"
+    , "refund 0.33"
+    , "refund 0.34"
+    , "error: not enough A was sent"
+    , "error: order 1 has no B"
+    , "error: no warehouse W"
+    , "refund 0.33"
+    , "order 1 X: shipped"
+    , "  3 x A A 1.00 = 3.00"
+    , "code C -2.00"
+    , "net 1.00"
+    , "total 1.00"
+    , "parcel 1 from MAIN: 3 A"
+    , "returned 3 A 1.00"
+    , "A 3"
+    , "B 0"
+    , "error: order 1 is shipped"
+    , "X owes nothing"
+    ]
+
+accountsAndLimits :: Property
+accountsAndLimits =
+  writes
+    ( ["product A A 10.00", "receive A 5", "balance Bo", "order Bo", "order \"Ana Paz\"", "balance Bo", "limit Bo 20.00", "add 1 A 2", "place 1"]
+        ++ ["order Bo", "add 3 A 1", "place 3", "add 3 A 9", "place 3", "pay Bo 25.00", "customers", "remove 3 A", "add 3 A 2", "place 3", "limit Bo none"]
+        ++ ["pay Bo 0.50", "customers", "pay Eva 1.00", "limit Eva none"]
+    )
+    [ "error: no customer Bo"
+    , "order 1"
+    , "order 2"
+    , "Bo owes nothing"
+    , "order 3"
+    , "error: Bo would owe 30.00, over 20.00"
+    , "error: Bo would owe 120.00, over 20.00"
+    , "Ana Paz owes nothing"
+    , "Bo is owed 5.00"
+    , "Ana Paz owes nothing"
+    , "Bo owes 14.50"
+    , "error: no customer Eva"
+    , "error: no customer Eva"
+    ]
+
+kilos :: Property
+kilos =
+  writes
+    ( ["product APPLE \"Red apple\" 1.50 kg", "product PEN Pen 2.00", "product APPLE x 1.00", "product PEN x 1.00 5% kg", "receive APPLE 8.750", "receive PEN 2.0", "receive PEN 2.5"]
+        ++ ["order A", "add 1 APPLE 1.25", "add 1 PEN 0.5", "add 1 PEN 2", "place 1", "stock", "ship 1", "return 1 APPLE 0.5", "return 1 PEN 0.5", "return 1 PEN 3", "show 1"]
+    )
+    [ "error: APPLE is sold by the kilo"
+    , "error: PEN is sold by the unit"
+    , "error: PEN is sold by the unit"
+    , "order 1"
+    , "error: PEN is sold by the unit"
+    , "APPLE 8.75 kg (1.25 kg reserved)"
+    , "PEN 2 (2 reserved)"
+    , "parcel 1 from MAIN: 1.25 kg APPLE, 2 PEN"
+    , "refund 0.75"
+    , "error: PEN is sold by the unit"
+    , "error: not enough PEN was sent"
+    , "order 1 A: shipped"
+    , "  1.25 kg x APPLE Red apple 1.50 = 1.88"
+    , "  2 x PEN Pen 2.00 = 4.00"
+    , "total 5.88"
+    , "parcel 1 from MAIN: 1.25 kg APPLE, 2 PEN"
+    , "returned 0.5 kg APPLE 0.75"
+    ]
+
+ordersWait :: Property
+ordersWait =
+  writes
+    ( ["product A A 1.00", "product B B 1.00", "receive A 2"]
+        ++ ["order X", "add 1 A 2", "add 1 B 3", "place 1", "order X", "add 2 A 5", "place 2", "order X", "add 3 A 2", "place 3", "order X", "add 4 A 1", "place 4"]
+        ++ ["ship 1", "place 1", "add 1 A 1", "receive B 3", "balance X", "orders waiting", "cancel 3", "ship 1", "receive A 1", "return 1 A 1", "cancel 2", "receive A 9", "orders"]
+    )
+    [ "order 1"
+    , "order 1 waits for B"
+    , "order 2"
+    , "order 2 waits for A"
+    , "order 3"
+    , "order 4"
+    , "order 4 waits for A"
+    , "error: order 1 is waiting"
+    , "error: order 1 is waiting"
+    , "error: order 1 is waiting"
+    , "X owes 13.00"
+    , "1 X waiting 5.00"
+    , "2 X waiting 5.00"
+    , "4 X waiting 1.00"
+    , "order 1 placed"
+    , "parcel 1 from MAIN: 2 A, 3 B"
+    , "order 4 placed"
+    , "refund 1.00"
+    , "1 X shipped 5.00"
+    , "2 X cancelled 5.00"
+    , "3 X cancelled 2.00"
+    , "4 X placed 1.00"
+    ]
+
+-- Each command here fails, for the first of the reasons that it has.
+errorsInOrder :: Property
+errorsInOrder = conjoin [writes (before ++ [line]) ["order 1", "error: " ++ problem] | (line, problem) <- failing]
+  where
+    before = ["product P P 1.00", "order X", "add 1 P 1", "cancel 1"]
+    failing =
+      [ ("add 2 Z 0.5", "no order 2")
+      , ("add 1 Z 0.5", "no product Z")
+      , ("add 1 P 0.5", "P is sold by the unit")
+      , ("add 1 P 1", "order 1 is cancelled")
+      , ("remove 1 Z", "order 1 is cancelled")
+      , ("receive Z 0.5 W", "no product Z")
+      , ("receive P 0.5 W", "no warehouse W")
+      , ("move P 0.5 W V", "no warehouse W")
+      , ("move P 0.5 MAIN V", "no warehouse V")
+      , ("move P 0.5 MAIN MAIN", "P is sold by the unit")
+      , ("move P 1 MAIN MAIN", "not enough P in MAIN")
+      , ("bulk Z 0.5 1.00", "no product Z")
+      , ("bulk P 0.5 1.00", "P is sold by the unit")
+      , ("code C 1% P Z Y", "no product Z")
+      , ("use 2 C", "no order 2")
+      , ("use 1 C", "no code C")
+      , ("use 1 none", "order 1 is cancelled")
+      , ("ship 1 W", "no warehouse W")
+      , ("return 1 Z 0.5 W", "no warehouse W")
+      , ("return 1 Z 0.5", "order 1 is cancelled")
+      ]
+
+-- After any commands, what each warehouse has reserved is what the orders have still to send from it, and no more than it has.
+reservationsAddUp :: [(Int, Int, Int)] -> Property
+reservationsAddUp picks = conjoin [property (kept <= there) .&&. kept === promised w sku | (w, sku, there, kept) <- shelves]
+  where
+    shop = foldl next empty (setUp ++ map command picks)
+    next s line = either (const s) fst (obey s line)
+    shelves = [(w, sku, shelf.held, shelf.reserved) | (sku, p) <- Map.toList shop.products, w <- shop.warehouses, let shelf = Stock.shelfOf w p.shelves]
+    promised w sku =
+      sum [load.quantity | order <- Map.elems shop.orders, Active _ d <- [order.phase], (at, load) <- d.pending, at == w, load.sku == sku]
+
+setUp :: [String]
+setUp = ["product A A 1.00", "product B B 2.00 kg", "warehouse W", "receive A 9", "receive B 9 W", "order X", "order X", "order Y"]
+
+command :: (Int, Int, Int) -> String
+command (a, b, c) = case a `mod` 9 of
+  0 -> unwords ["receive", sku, n, place]
+  1 -> unwords ["move", sku, n, "MAIN", "W"]
+  2 -> "order X"
+  3 -> unwords ["place", order]
+  4 -> unwords ["ship", order, place]
+  5 -> unwords ["cancel", order]
+  6 -> unwords ["return", order, sku, n, place]
+  _ -> unwords ["add", order, sku, n]
+  where
+    sku = if even b then "A" else "B"
+    place = if even c then "MAIN" else "W"
+    order = show (1 + b `mod` 4)
+    n = show (1 + c `mod` 7)

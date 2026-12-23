@@ -1,0 +1,75 @@
+-- What there is of a product in each warehouse, and how much of it is reserved.
+module Stock
+  ( Shelf (..)
+  , Shelves
+  , held
+  , reserved
+  , free
+  , shelfOf
+  , arrive
+  , move
+  , allocate
+  , reserve
+  , release
+  , leave
+  ) where
+
+import Amounts
+import Data.List (find)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Names
+
+-- The reserved is part of the held.
+data Shelf = Shelf {held :: Quantity, reserved :: Quantity}
+  deriving (Eq, Show)
+
+-- A warehouse that is not here has none.
+type Shelves = Map Warehouse Shelf
+
+held :: Shelves -> Quantity
+held shelves = sum (map (.held) (Map.elems shelves))
+
+reserved :: Shelves -> Quantity
+reserved shelves = sum (map (.reserved) (Map.elems shelves))
+
+shelfOf :: Warehouse -> Shelves -> Shelf
+shelfOf warehouse shelves = Map.findWithDefault (Shelf {held = 0, reserved = 0}) warehouse shelves
+
+free :: Warehouse -> Shelves -> Quantity
+free warehouse shelves = shelf.held - shelf.reserved
+  where
+    shelf = shelfOf warehouse shelves
+
+-- This many more held, and this many more reserved, in a warehouse.
+change :: Quantity -> Quantity -> Warehouse -> Shelves -> Shelves
+change moreHeld moreReserved warehouse shelves =
+  Map.insert warehouse (Shelf {held = shelf.held + moreHeld, reserved = shelf.reserved + moreReserved}) shelves
+  where
+    shelf = shelfOf warehouse shelves
+
+arrive, reserve, release, leave :: Quantity -> Warehouse -> Shelves -> Shelves
+arrive quantity = change quantity 0
+reserve quantity = change 0 quantity
+release quantity = change 0 (negate quantity)
+-- What leaves was reserved.
+leave quantity = change (negate quantity) (negate quantity)
+
+move :: Quantity -> Warehouse -> Warehouse -> Shelves -> Shelves
+move quantity from to = arrive quantity to . arrive (negate quantity) from
+
+-- Where to take this much from, or Nothing if there is not enough free: whole from the first of these warehouses that has
+-- it, or else what each has, in their order.
+allocate :: [Warehouse] -> Quantity -> Shelves -> Maybe [(Warehouse, Quantity)]
+allocate warehouses quantity shelves
+  | Just (warehouse, _) <- find ((>= quantity) . snd) available = Just [(warehouse, quantity)]
+  | sum (map snd available) < quantity = Nothing
+  | otherwise = Just (gather quantity available)
+  where
+    available = [(w, n) | w <- warehouses, let n = free w shelves, n > 0]
+
+gather :: Quantity -> [(Warehouse, Quantity)] -> [(Warehouse, Quantity)]
+gather _ [] = []
+gather wanted ((warehouse, n) : rest)
+  | wanted <= n = [(warehouse, wanted)]
+  | otherwise = (warehouse, n) : gather (wanted - n) rest

@@ -1,0 +1,2 @@
+internal/shop/catalog.go:88:5: [nil] a key that is not there gives a nil: write v, ok := m[k], and look at ok
+internal/shop/inventory.go:54:2: [check] after this, h may still be nil: return here, or go on to the next one

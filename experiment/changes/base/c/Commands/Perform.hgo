@@ -1,0 +1,60 @@
+-- Each command, given to what does it. A new command goes here, in Commands.Command and in the module of its page.
+module Commands.Perform (perform, answer) where
+
+import qualified Commands.Accounts as Accounts
+import Commands.Checks (Outcome)
+import Commands.Command
+import qualified Commands.Orders as Orders
+import qualified Commands.OrderText as OrderText
+import Commands.Problem
+import qualified Commands.Products as Products
+import qualified Commands.Purchases as Purchases
+import Commands.Reports (reportLines)
+import Commands.Reserving (placeWaiting)
+import qualified Commands.Warehouses as Warehouses
+import Shop.State
+
+-- What a command makes of the shop, and what it writes. After any of them, if there is more of something free, the orders that
+-- wait are looked at.
+perform :: Change -> Shop -> Outcome
+perform change shop = do
+  (after, said) <- act change shop
+  let (settled, placed) = placeWaiting after
+  Right (settled, said ++ placed)
+
+act :: Change -> Shop -> Outcome
+act = \case
+  SetProduct sku name price rate measure -> Products.setProduct sku name price rate measure
+  SetBulk sku quantity price -> Products.setBulk sku quantity price
+  SetCode name discount skus -> Products.setCode name discount skus
+  SetListPrice list sku price -> Products.setListPrice list sku price
+  AssignList customer list -> Products.assignList customer list
+  AddWarehouse warehouse -> Warehouses.addWarehouse warehouse
+  Receive sku quantity warehouse -> Warehouses.receive sku quantity warehouse
+  Move sku quantity from to -> Warehouses.move sku quantity from to
+  SetMinimum sku quantity -> Warehouses.setMinimum sku quantity
+  NewOrder customer -> Orders.newOrder customer
+  AddLine n sku quantity -> Orders.addLine n sku quantity
+  RemoveLine n sku -> Orders.removeLine n sku
+  UseCode n code -> Orders.useCode n code
+  Place n -> Orders.place n
+  Ship n only -> Orders.ship n only
+  Cancel n -> Orders.cancel n
+  Return n sku quantity warehouse -> Orders.takeBack n sku quantity warehouse
+  Pay customer money -> Accounts.pay customer money
+  SetLimit customer limit -> Accounts.setLimit customer limit
+  AddSupplier supplier -> Purchases.addSupplier supplier
+  Buy supplier sku quantity cost warehouse -> Purchases.buy supplier sku quantity cost warehouse
+  Arrive n some -> Purchases.arrive n some
+  Drop n -> Purchases.dropRest n
+
+answer :: Question -> Shop -> Either Problem [String]
+answer question shop = case question of
+  ShowStock -> Right (Warehouses.stockLines shop)
+  ShowHistory sku -> Warehouses.historyLines sku shop
+  ShowOrder n -> OrderText.orderLines n shop
+  ListOrders only -> Right (OrderText.orderList only shop)
+  ShowBalance customer -> Accounts.balanceLines customer shop
+  ListCustomers -> Right (Accounts.customerLines shop)
+  ListPurchases only -> Right (Purchases.purchaseLines only shop)
+  ShowReport report -> Right (reportLines report shop)

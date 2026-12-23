@@ -1,0 +1,43 @@
+diff -ru right/p3/internal/script/args.go p3-C2/internal/script/args.go
+--- right/p3/internal/script/args.go	2026-12-22 13:50:39.030850854 -0300
++++ p3-C2/internal/script/args.go	2026-12-22 14:04:04.913379661 -0300
+@@ -127,10 +127,23 @@
+ 	return shop.OrderNumber(number(a.match(orderForm)[0]))
+ }
+ 
+-func (a *args) qty() shop.Qty {
+-	groups := a.match(qtyForm)
++// parseQty is the quantity that a text says, if it is one.
++func parseQty(text string) (shop.Qty, bool) {
++	groups := qtyForm.FindStringSubmatch(text)
++	if groups == nil {
++		return 0, false
++	}
+ 	decimals := (groups[2] + "000")[:3]
+-	return positive(a, shop.Qty(number(groups[1]))*shop.One+shop.Qty(number(decimals)))
++	qty := shop.Qty(number(groups[1]))*shop.One + shop.Qty(number(decimals))
++	return qty, qty > 0
++}
++
++func (a *args) qty() shop.Qty {
++	qty, ok := parseQty(a.plain())
++	if !ok {
++		a.bad = true
++	}
++	return qty
+ }
+ 
+ // amount reads an AMOUNT, which may be 0.00.
+diff -ru right/p3/internal/script/commands.go p3-C2/internal/script/commands.go
+--- right/p3/internal/script/commands.go	2026-12-22 13:50:39.032850861 -0300
++++ p3-C2/internal/script/commands.go	2026-12-22 14:04:04.913398764 -0300
+@@ -116,7 +116,8 @@
+ }
+ 
+ func readAdd(a *args) action {
+-	n, sku, qty := a.order(), a.sku(), a.qty()
++	n, sku := a.order(), a.sku()
++	qty, _ := parseQty(a.plain())
+ 	return silent(func(s *shop.Shop) error { return s.Add(n, sku, qty) })
+ }
+ 

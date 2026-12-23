@@ -1,0 +1,87 @@
+diff -ru right/p2/internal/shop/order.go p2-A1/internal/shop/order.go
+--- right/p2/internal/shop/order.go	2026-12-22 13:51:04.675173786 -0300
++++ p2-A1/internal/shop/order.go	2026-12-22 14:04:25.401974238 -0300
+@@ -117,7 +117,8 @@
+ type agreement struct {
+ 	progress State // any but Draft
+ 	lines    []*agreedLine
+-	code     Code
++	code     *Code // nil, if it has none
++	bill     Bill  // of its lines, with its code
+ 	parcels  []Parcel
+ }
+ 
+@@ -147,7 +148,11 @@
+ 	for _, item := range items {
+ 		lines = append(lines, &agreedLine{item: item, reserved: nil, returned: 0, refunded: 0})
+ 	}
+-	return &agreement{progress: progress, lines: lines, code: code, parcels: nil}
++	a := &agreement{progress: progress, lines: lines, code: nil, bill: charge(items, code), parcels: nil}
++	if code.Name != NoCode {
++		a.code = &code
++	}
++	return a
+ }
+ 
+ func (a *agreement) state() State { return a.progress }
+@@ -156,19 +161,19 @@
+ 	if a.progress == Cancelled {
+ 		return 0
+ 	}
+-	due := a.bill().Total()
++	due := a.bill.Total()
+ 	for _, l := range a.lines {
+ 		due -= l.refunded
+ 	}
+ 	return due
+ }
+ 
+-func (a *agreement) bill() Bill {
++func (a *agreement) items() []Item {
+ 	items := make([]Item, 0, len(a.lines))
+ 	for _, l := range a.lines {
+ 		items = append(items, l.item)
+ 	}
+-	return charge(items, a.code)
++	return items
+ }
+ 
+ func (a *agreement) hasReturns() bool {
+@@ -188,7 +193,7 @@
+ 	return sent
+ }
+ 
+-// keepSent leaves in the order only what has left, which is then all of it.
++// keepSent leaves in the order only what has left, which is then all of it, and counts its bill again.
+ func (a *agreement) keepSent() {
+ 	var kept []*agreedLine
+ 	for _, l := range a.lines {
+@@ -199,6 +204,7 @@
+ 		}
+ 	}
+ 	a.lines = kept
++	a.bill = charge(a.items(), *a.code)
+ 	a.progress = Shipped
+ }
+ 
+@@ -206,7 +212,7 @@
+ // counted together, so that the cents that are rounded are not lost.
+ func (a *agreement) giveBack(line int, q amount.Quantity) amount.Money {
+ 	l := a.lines[line]
+-	paid := a.bill().Lines[line].Total()
++	paid := a.bill.Lines[line].Total()
+ 	l.returned += q
+ 	before := l.refunded
+ 	l.refunded = paid.Share(l.returned, l.item.Quantity)
+diff -ru right/p2/internal/shop/ordering.go p2-A1/internal/shop/ordering.go
+--- right/p2/internal/shop/ordering.go	2026-12-22 13:53:32.530406657 -0300
++++ p2-A1/internal/shop/ordering.go	2026-12-22 14:04:25.402011058 -0300
+@@ -350,7 +350,7 @@
+ 	case *draft:
+ 		v.Bill = charge(stage.items(), s.code(stage.code))
+ 	case *agreement:
+-		v.Bill = stage.bill()
++		v.Bill = stage.bill
+ 		v.Parcels = slices.Clone(stage.parcels)
+ 		v.Returns = stage.returns()
+ 	}

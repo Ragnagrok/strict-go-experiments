@@ -1,0 +1,12 @@
+module AccountTest (saysWhatIsOwed, passesOnlyAboveTheLimit) where
+
+import Account
+import Test.QuickCheck
+
+saysWhatIsOwed :: Property
+saysWhatIsOwed = map (standing "Ana Paz") [1230, 0, -200, -5] === ["Ana Paz owes 12.30", "Ana Paz owes nothing", "Ana Paz is owed 2.00", "Ana Paz is owed 0.05"]
+
+passesOnlyAboveTheLimit :: Property
+passesOnlyAboveTheLimit =
+  [passes owed (opened {limit = limit}) | limit <- [Nothing, Just 0, Just 20], owed <- [-1, 0, 20, 21]]
+    === replicate 4 Nothing ++ [Nothing, Nothing, Just 0, Just 0] ++ [Nothing, Nothing, Nothing, Just 20]

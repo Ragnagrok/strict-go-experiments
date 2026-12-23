@@ -1,0 +1,62 @@
+-- Several scripts at the same time, each in a shop of its own, with their errors counted together.
+module Batch (Outcome (..), runFiles, summary) where
+
+import Control.Concurrent
+import Control.Concurrent.Async
+import Control.Concurrent.Channel
+import Control.Exception (bracket_)
+import Data.List (sortOn)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Data.Ord (Down (..))
+import Problem
+import Script
+import qualified Shop
+
+data Outcome = Unreadable | Ran {commands :: Int, errors :: Int}
+  deriving (Eq, Show)
+
+-- How many times each error came, in all the scripts: the only thing that they share.
+type Tally = Map String Int
+
+atOnce :: Int
+atOnce = 4
+
+-- Runs the script of each file, and gives the lines to write. The channel has room for those that may run at once.
+runFiles :: [String] -> IO [String]
+runFiles files = do
+  tally <- newMVar Map.empty
+  running <- newChannel atOnce
+  outcomes <- forConcurrently files (\file -> bracket_ (send running ()) (receive running) (runFile tally file))
+  summary (zip files outcomes) <$> readMVar tally
+
+runFile :: MVar Tally -> String -> IO Outcome
+runFile tally file = readFile file >>= \case
+  Left _ -> pure Unreadable
+  Right script -> runScript tally script
+
+runScript :: MVar Tally -> String -> IO Outcome
+runScript tally script = do
+  var shop = Shop.empty
+  var commands = 0
+  var errors = 0
+  for line in commandLines script do
+    commands := commands + 1
+    case obey shop line of
+      Left problem -> do
+        errors := errors + 1
+        modifyMVar_ tally (pure . Map.insertWith (+) (say problem) 1)
+      Right (after, _) -> shop := after
+  pure (Ran {commands, errors})
+
+-- A line for each file, one for each different error, from the most frequent, and the total.
+summary :: [(String, Outcome)] -> Tally -> [String]
+summary outcomes tally =
+  [file ++ ": " ++ describe outcome | (file, outcome) <- outcomes]
+    ++ [show times ++ " " ++ problem | (problem, times) <- sortOn (Down . snd) (Map.toList tally)]
+    ++ ["total " ++ counts (sum [c | (_, Ran c _) <- outcomes]) (sum [e | (_, Ran _ e) <- outcomes])]
+  where
+    describe = \case
+      Unreadable -> "cannot be read"
+      Ran {commands, errors} -> counts commands errors
+    counts c e = show c ++ " commands, " ++ show e ++ " errors"

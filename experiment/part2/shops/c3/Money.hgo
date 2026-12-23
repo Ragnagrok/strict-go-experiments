@@ -1,0 +1,68 @@
+-- Money, which is kept in cents and written with a point, 1.50, and percents of it, 21%.
+module Money
+  ( Money
+  , readMoney
+  , showMoney
+  , zero
+  , plus
+  , minus
+  , sumOf
+  , Percent
+  , readPercent
+  , showPercent
+  , noPercent
+  , percentOf
+  , share
+  ) where
+
+import Data.Char (isDigit)
+import qualified Data.String as S
+import Digits (isWhole)
+import Text.Read (readMaybe)
+
+newtype Money = Cents Int
+  deriving (Eq, Ord, Show)
+
+-- A whole number from 0 to 100.
+newtype Percent = Percent Int
+  deriving (Eq, Ord, Show)
+
+-- One to seven digits, with no 0 at the start unless it is the only one, a point, and two digits.
+readMoney :: String -> Maybe Money
+readMoney s = case S.splitOn "." s of
+  [whole, cents] | isWhole 7 whole, S.all isDigit cents, S.length cents == 2 -> Cents <$> readMaybe (whole ++ cents)
+  _ -> Nothing
+
+showMoney :: Money -> String
+showMoney (Cents n) = show (div n 100) ++ "." ++ S.justifyRight 2 '0' (show (mod n 100))
+
+zero :: Money
+zero = Cents 0
+
+plus, minus :: Money -> Money -> Money
+plus (Cents a) (Cents b) = Cents (a + b)
+minus (Cents a) (Cents b) = Cents (a - b)
+
+sumOf :: [Money] -> Money
+sumOf ms = Cents (sum [c | Cents c <- ms])
+
+-- From 0% to 100%, with no 0 at the start unless it is the only digit.
+readPercent :: String -> Maybe Percent
+readPercent s = case S.stripSuffix "%" s of
+  Just digits | isWhole 3 digits -> readMaybe digits >>= \n -> if n <= 100 then Just (Percent n) else Nothing
+  _ -> Nothing
+
+showPercent :: Percent -> String
+showPercent (Percent n) = show n ++ "%"
+
+noPercent :: Percent
+noPercent = Percent 0
+
+-- Rounded to the cent, with a half up.
+percentOf :: Percent -> Money -> Money
+percentOf (Percent p) = share p 100
+
+-- What some of so many cost, given what all of them do, rounded to the cent, with a half up.
+-- The product of the two may not fit in an Int.
+share :: Int -> Int -> Money -> Money
+share some many (Cents c) = Cents (fromInteger (div (2 * toInteger c * toInteger some + toInteger many) (2 * toInteger many)))

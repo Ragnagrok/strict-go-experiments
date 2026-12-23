@@ -1,0 +1,48 @@
+diff -ru right/p2/internal/shop/ordering.go p2-C3/internal/shop/ordering.go
+--- right/p2/internal/shop/ordering.go	2026-12-22 13:53:32.530406657 -0300
++++ p2-C3/internal/shop/ordering.go	2026-12-22 14:04:25.402326113 -0300
+@@ -125,10 +125,11 @@
+ 		s.waiting = append(s.waiting, o)
+ 		return Placement{Waits: true, WaitsFor: missing}, nil
+ 	}
++	a.progress = Placed
+ 	return placed, nil
+ }
+ 
+-// reserve places an agreement that waits, if there is enough for all its lines. If not, it changes nothing, and gives the
++// reserve reserves what an agreement has, if there is enough for all its lines. If not, it changes nothing, and gives the
+ // first product of which there is not.
+ func (s *Shop) reserve(a *agreement) (SKU, bool) {
+ 	found := make([][]portion, 0, len(a.lines))
+@@ -143,26 +144,22 @@
+ 		s.inventory.reserve(l.item.SKU, found[i])
+ 		l.reserved = found[i]
+ 	}
+-	a.progress = Placed
+ 	return "", true
+ }
+ 
+-// placeWaiting places the orders that wait and can now be placed, and gives their numbers.
++// placeWaiting places the orders that wait, and gives their numbers.
+ func (s *Shop) placeWaiting() []OrderNumber {
+ 	var placed []OrderNumber
+-	var waiting []*order
+ 	for _, o := range s.waiting {
+ 		a, err := o.agreement(Waiting)
+ 		if err != nil {
+ 			continue // it was cancelled
+ 		}
+-		if _, ok := s.reserve(a); ok {
+-			placed = append(placed, o.number)
+-		} else {
+-			waiting = append(waiting, o)
+-		}
++		s.reserve(a)
++		a.progress = Placed
++		placed = append(placed, o.number)
+ 	}
+-	s.waiting = waiting
++	s.waiting = nil
+ 	return placed
+ }
+ 

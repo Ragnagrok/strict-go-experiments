@@ -1,0 +1,13 @@
+error: warehouse SOUTH exists
+error: PEN is sold by the unit
+error: no warehouse WEST
+error: not enough APPLE in MAIN
+APPLE 8.5 kg
+  MAIN 6 kg
+  SOUTH 2.5 kg
+PEN 0
++6.5 kg MAIN receive
++2 kg SOUTH receive
+-0.5 kg MAIN move
++0.5 kg SOUTH move
+error: no product INK

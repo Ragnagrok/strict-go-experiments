@@ -1,0 +1,44 @@
+-- What the lines of an order cost, with the discount of its code and the taxes.
+module Bill (Bill (..), Charge (..), Code (..), Discount (..), bill, cost) where
+
+import qualified Data.Map as Map
+import Money (percentOf)
+import Quantity (Quantity, costOf)
+import Spend (spend)
+
+-- A line of an order, with what its product is called and costs there.
+data Charge = Charge {sku :: String, quantity :: Quantity, name :: String, price :: Int, tax :: Int}
+  deriving (Eq, Show)
+
+-- An amount is in cents.
+data Discount = Percent Int | Amount Int
+  deriving (Eq, Show)
+
+-- The products that it is for: with none, it is for all.
+data Code = Code {name :: String, discount :: Discount, skus :: [String]}
+  deriving (Eq, Show)
+
+-- The code, if there is one, is its name and all that it takes. The taxes are each rate that is not 0, from the lowest, and
+-- the sum of those of its lines. The totals are what each charge comes to, with its discount and its tax.
+data Bill = Bill {charges :: [Charge], code :: Maybe (String, Int), net :: Int, taxes :: [(Int, Int)], totals :: [Int], total :: Int}
+  deriving (Eq, Show)
+
+bill :: Maybe Code -> [Charge] -> Bill
+bill code charges = Bill {charges, code = fmap (\c -> (c.name, sum taken)) code, net = sum nets, taxes, totals, total = sum totals}
+  where
+    taken = maybe (map (const 0) charges) (\c -> takes c charges) code
+    nets = zipWith (\c t -> cost c - t) charges taken
+    lineTaxes = zipWith (\c n -> percentOf c.tax n) charges nets
+    taxes = Map.toList (Map.fromListWith (+) [(c.tax, t) | (c, t) <- zip charges lineTaxes, c.tax > 0])
+    totals = zipWith (+) nets lineTaxes
+
+cost :: Charge -> Int
+cost charge = costOf charge.price charge.quantity
+
+-- What a code takes from each line.
+takes :: Code -> [Charge] -> [Int]
+takes code charges = case code.discount of
+  Percent p -> map (percentOf p) most
+  Amount a -> spend a most
+  where
+    most = [if null code.skus || c.sku `elem` code.skus then cost c else 0 | c <- charges]

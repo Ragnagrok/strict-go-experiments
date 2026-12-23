@@ -1,0 +1,30 @@
+-- Money, which is a whole number of cents, and parts of it.
+module Money (percentOf, readAmount, readPercent, share, showAmount) where
+
+import qualified Data.String as S
+import Digits (digits, isWhole)
+import Text.Read (readMaybe)
+
+-- One to seven digits, with no 0 at the start but for a 0 alone, a point, and two digits.
+readAmount :: String -> Maybe Int
+readAmount s = case S.splitOn "." s of
+  [whole, cents]
+    | isWhole whole, S.length whole <= 7, S.length cents == 2, digits cents -> readMaybe (whole ++ cents)
+  _ -> Nothing
+
+-- A whole number from 0% to 100%.
+readPercent :: String -> Maybe Int
+readPercent s = case S.stripSuffix "%" s of
+  Just whole | isWhole whole, S.length whole <= 3 -> readMaybe whole >>= \n -> if n <= 100 then Just n else Nothing
+  _ -> Nothing
+
+-- That percent of an amount that is not negative, with half a cent rounded up.
+percentOf :: Int -> Int -> Int
+percentOf percent amount = share amount percent 100
+
+-- An amount by a part of a whole, neither of them negative, with half a cent rounded up. The product may not fit in an Int.
+share :: Int -> Int -> Int -> Int
+share amount part whole = fromIntegral (div (2 * toInteger amount * toInteger part + toInteger whole) (2 * toInteger whole))
+
+showAmount :: Int -> String
+showAmount amount = show (div amount 100) ++ "." ++ S.justifyRight 2 '0' (show (mod amount 100))
